@@ -467,6 +467,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if not call.data.get("entry_id") or call.data["entry_id"] == co.entry.entry_id:
                     await co.async_reconnect()
         hass.services.async_register(DOMAIN, "reconnect", _reconnect)
+    if not hass.services.has_service(DOMAIN, "portal_capture"):
+        async def _portal_capture(call):
+            from .portal_capture import PortalCapture
+            store = hass.data.setdefault(f"{DOMAIN}_portal_capture", {})
+            if store.get("running"):
+                raise HomeAssistantError("Der Portal-Mitschnitt läuft bereits.")
+            minutes = int(call.data.get("minutes", 10))
+            capture = PortalCapture()
+            status = await capture.start()
+            if not capture.servers:
+                raise HomeAssistantError("Kein Port frei: " + "; ".join(status))
+            store["running"] = True
+            _LOGGER.warning("Portal-Mitschnitt gestartet für %s Minuten: %s", minutes, "; ".join(status))
+
+            async def _stop_later():
+                try:
+                    await asyncio.sleep(minutes * 60)
+                finally:
+                    await capture.stop()
+                    store["running"] = False
+                    _LOGGER.warning("Portal-Mitschnitt beendet, %s Verbindungen aufgezeichnet", capture.requests)
+
+            hass.async_create_background_task(_stop_later(), "maxcube_evolution_portal_capture")
+        hass.services.async_register(DOMAIN, "portal_capture", _portal_capture)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
     return True
 
