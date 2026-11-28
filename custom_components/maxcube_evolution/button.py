@@ -1,12 +1,12 @@
 """On-demand thermostat configuration reads and Cube maintenance actions."""
-from homeassistant.components.button import ButtonEntity
+from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
 from homeassistant.const import EntityCategory
 from .const import DOMAIN
 from .entity import CubeEntity, CubeHubEntity
 
 async def async_setup_entry(hass, entry, async_add_entities):
     co = hass.data[DOMAIN][entry.entry_id]
-    entities = [MigrateCoreButton(co), ResetErrorButton(co), SetTimeButton(co)]
+    entities = [MigrateCoreButton(co), ResetErrorButton(co), SetTimeButton(co), RebootButton(co)]
     for serial, dev in co.data.items():
         if getattr(dev, "rf_address", None) is None:
             continue
@@ -117,6 +117,32 @@ class SetTimeButton(CubeHubEntity, ButtonEntity):
 
     async def async_press(self):
         await self.coordinator.async_set_time()
+
+
+class RebootButton(CubeHubEntity, ButtonEntity):
+    """Restart the Cube over UDP (same as the action maxcube_evolution.reboot).
+
+    Not a factory reset: rooms, devices and their settings stay. Afterwards the
+    Cube clock is usually wrong (press "Uhrzeit setzen") and devices show
+    "Keine Daten" until they report again.
+    """
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_device_class = ButtonDeviceClass.RESTART
+    _attr_name = "Neustart"
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.cube_device_id}_reboot"
+
+    @property
+    def available(self):
+        # The UDP reboot needs the Cube's serial number, not a TCP connection.
+        return bool(self.coordinator.entry.data.get("cube_serial")
+                    or getattr(self.coordinator.cube, "serial", None))
+
+    async def async_press(self):
+        await self.coordinator.async_reboot()
 
 
 class MigrateCoreButton(CubeHubEntity, ButtonEntity):

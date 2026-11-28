@@ -238,7 +238,7 @@ class CubeCoordinator(DataUpdateCoordinator):
     async def async_reboot(self):
         serial = self.entry.data.get("cube_serial") or getattr(self.cube, "serial", None)
         if not serial:
-            raise ValueError("Cube serial unknown; discovery is required before reboot")
+            raise HomeAssistantError("Seriennummer des Cubes unbekannt, Neustart nicht möglich")
         async with self._io_lock:
             await self.hass.async_add_executor_job(reboot, serial)
             if self.cube:

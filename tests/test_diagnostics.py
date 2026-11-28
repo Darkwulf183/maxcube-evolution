@@ -84,7 +84,7 @@ mod("homeassistant.components.binary_sensor", BinarySensorEntity=object, BinaryS
 mod("homeassistant.components.sensor", SensorEntity=object,
     SensorStateClass=types.SimpleNamespace(MEASUREMENT="measurement"),
     SensorDeviceClass=types.SimpleNamespace(ENUM="enum", TIMESTAMP="timestamp"))
-mod("homeassistant.components.button", ButtonEntity=object)
+mod("homeassistant.components.button", ButtonEntity=object, ButtonDeviceClass=types.SimpleNamespace(RESTART="restart"))
 mod("homeassistant.components.select", SelectEntity=type("SelectEntity", (), {"options": property(lambda self: self._attr_options)}))
 mod("homeassistant.components.number", NumberEntity=object, NumberMode=types.SimpleNamespace(BOX="box"))
 mod("homeassistant.components.diagnostics", async_redact_data=lambda d, keys: {
@@ -201,6 +201,14 @@ assert ("WakeUpButton", co.device_label(wall)) in names
 assert ("ResendConfigButton", co.device_label(wall)) in names
 assert names.count(("DisplayButton", co.device_label(wall))) == 2
 assert ("ResetErrorButton", "cube") in names and ("MigrateCoreButton", "cube") in names
+assert ("RebootButton", "cube") in names and ("SetTimeButton", "cube") in names
+reboot_btn = next(b for b in btns if type(b).__name__ == "RebootButton")
+assert reboot_btn.available
+rebooted = []
+with patch.object(integ, "reboot", lambda serial: rebooted.append(serial)):
+    asyncio.run(reboot_btn.async_press())
+assert rebooted == ["JEQ0341267"] and co.cube is None, rebooted
+print("ok: reboot button sends UDP reboot for", rebooted[0])
 assert not any(lbl == co.device_label(contact) for _, lbl in names)
 print("ok: buttons ->", names)
 

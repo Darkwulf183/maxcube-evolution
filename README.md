@@ -25,7 +25,7 @@ Home-Assistant-Integration für das **eQ-3 MAX! Cube LAN Gateway** mit Heizkörp
 - **Nicht synchrone Thermostate reparieren**: Konfiguration erneut senden, Gerät aufwecken
 - **Diagnose herunterladen** mit allen Statusdaten für die Fehlersuche
 - **Automatische Suche** des Cubes im Netzwerk. Ein über die Suche eingerichteter Cube wird nach einem IP-Wechsel (DHCP) wiedergefunden, und die neue Adresse wird gespeichert.
-- **Dienste** zum Neuverbinden und Neustarten des Cubes, Taste **Fehler zurücksetzen** am Cube
+- **Tasten am Cube:** Neustart, Uhrzeit setzen, Fehler zurücksetzen; dazu Dienste zum Neuverbinden und Neustarten
 - **Übernahme aus der Core-Integration**: Entitäts-IDs, Automationen, Dashboards und Verlauf bleiben erhalten
 
 Das Funkprotokoll für Parameter und Boost stammt aus [MAX! Home Automation](http://www.dmitry-kazakov.de/ada/max_home_automation.htm) von Dmitry A. Kazakov und wurde Byte für Byte damit abgeglichen.
@@ -132,6 +132,10 @@ Alle Funkbefehle aus der Oberfläche werden abgelehnt, solange die Funkauslastun
 ### Uhrzeit des Cubes
 
 Nach einem Stromausfall startet der Cube mit einer falschen Uhrzeit, oft im Jahr 2011. Thermostate im Automatikmodus folgen dann einer falschen Zeit. „Störungen“ meldet eine Abweichung von mehr als 10 Minuten. Die Taste **Uhrzeit setzen** am Cube stellt Uhrzeit und Zeitzone (MEZ/MESZ) auf die Ortszeit von Home Assistant, so wie MAX! Home Automation.
+
+### Neustart des Cubes
+
+Die Taste **Neustart** am Cube (oder die Aktion `maxcube_evolution.reboot`) startet den Cube per UDP neu. Das ist kein Werksreset: Räume, Geräte und Einstellungen bleiben erhalten. Danach geht die Uhr des Cubes meist falsch, also anschließend **Uhrzeit setzen** drücken. Die Geräte zeigen eine Weile „Keine Daten“, bis sie sich wieder melden.
 
 ### Fehlersuche im Detail
 
