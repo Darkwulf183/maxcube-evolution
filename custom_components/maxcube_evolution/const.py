@@ -1,7 +1,7 @@
 DOMAIN = "maxcube_evolution"
 DEFAULT_PORT = 62910
 DEFAULT_INTERVAL = 60
-PLATFORMS = ["climate", "binary_sensor", "sensor", "number", "select", "button"]
+PLATFORMS = ["climate", "binary_sensor", "sensor", "number", "select", "button", "switch"]
 # Radio commands from buttons are refused at or above this duty cycle (percent).
 RADIO_DUTY_LIMIT = 80
 # A Cube clock that is off by more than this is reported under "Störungen".

@@ -26,6 +26,7 @@ Home-Assistant-Integration für das **eQ-3 MAX! Cube LAN Gateway** mit Heizkörp
 - **Diagnose herunterladen** mit allen Statusdaten für die Fehlersuche
 - **Automatische Suche** des Cubes im Netzwerk. Ein über die Suche eingerichteter Cube wird nach einem IP-Wechsel (DHCP) wiedergefunden, und die neue Adresse wird gespeichert.
 - **Tasten am Cube:** Neustart, Uhrzeit setzen, Fehler zurücksetzen; dazu Dienste zum Neuverbinden und Neustarten
+- **Wartungsmodus:** Home Assistant vermittelt die MAX!-Software zum Cube, damit beide gleichzeitig laufen können (z. B. zum Anlernen)
 - **Übernahme aus der Core-Integration**: Entitäts-IDs, Automationen, Dashboards und Verlauf bleiben erhalten
 
 Das Funkprotokoll für Parameter und Boost stammt aus [MAX! Home Automation](http://www.dmitry-kazakov.de/ada/max_home_automation.htm) von Dmitry A. Kazakov und wurde Byte für Byte damit abgeglichen.
@@ -140,6 +141,18 @@ Die Taste **Neustart** am Cube (oder die Aktion `maxcube_evolution.reboot`) star
 ### Fehlersuche im Detail
 
 **Einstellungen → Geräte & Dienste → MAX! Cube Evolution → ⋮ → Diagnose herunterladen**. Die Datei enthält Funkstatus, Statusbits, Werte und geladene Konfigurationen aller Geräte sowie Uhrzeit und Firmware des Cubes. IP-Adresse und Cube-Seriennummer sind darin unkenntlich gemacht.
+
+## Wartungsmodus: MAX!-Software neben Home Assistant
+
+Der Cube nimmt kaum mehr als eine Verbindung gleichzeitig an. Bisher musste Evolution deshalb deaktiviert werden, um mit der MAX!-Software Geräte anzulernen oder Räume zu ändern. Mit dem Schalter **Wartungsmodus** am Cube-Gerät übernimmt Home Assistant die Vermittlung:
+
+1. **Wartungsmodus** einschalten.
+2. MAX!-Software starten. Sie findet zwei Cubes: den echten und einen, dessen Seriennummer mit **HA** beginnt und der die Adresse von Home Assistant hat. **Diesen auswählen.**
+3. Home Assistant reicht alles unverändert an den Cube durch. Was die Software vom Cube bekommt, liest Evolution mit; die Entitäten bleiben aktuell.
+4. Solange die Software verbunden ist, sendet Evolution selbst nichts an den Cube; Befehle aus Home Assistant werden mit einem Hinweis abgelehnt.
+5. Software schließen, **Wartungsmodus** ausschalten.
+
+Am Cube wird nichts verändert. Nach einem Neustart von Home Assistant ist der Wartungsmodus aus. Benutzt werden TCP-Port 62910 und UDP-Port 23272 auf Home Assistant.
 
 ## Umstieg von der Core-Integration `maxcube`
 

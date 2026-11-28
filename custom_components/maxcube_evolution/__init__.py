@@ -1,10 +1,12 @@
 """MAX! Cube Evolution – UI-managed local polling integration."""
 from datetime import timedelta
 import asyncio
+from contextlib import asynccontextmanager
 from .discovery import discover, reboot
 import logging
 from dataclasses import replace
 from .protocol import (
+    decode_status_line,
     RESET_ERROR, STATUS_NO_DATA, classify_status, encode_display,
     encode_set_time, encode_vacation, fetch_config, send_boost, send_config,
     send_telegram, send_wakeup,
@@ -42,6 +44,83 @@ class CubeCoordinator(DataUpdateCoordinator):
         self.cube_device_id = entry.data.get("cube_serial") or entry.entry_id
         # Device registry id of the Cube device (set in async_setup_entry).
         self.cube_registry_id = None
+        # Maintenance mode: Home Assistant relays the MAX! software to the Cube.
+        self.relay = None
+        self.relay_active = False
+
+    @asynccontextmanager
+    async def _cube_io(self):
+        """Exclusive Cube access for a command; refused while the software is relayed."""
+        self._ensure_no_relay()
+        async with self._io_lock:
+            self._ensure_no_relay()
+            yield
+
+    def _ensure_no_relay(self):
+        if self.relay_active:
+            raise HomeAssistantError(
+                "Wartungsmodus: Die MAX!-Software ist gerade über Home Assistant mit dem Cube "
+                "verbunden. Befehle sind erst nach dem Trennen wieder möglich."
+            )
+
+    @property
+    def maintenance_on(self):
+        return self.relay is not None and self.relay.running
+
+    async def async_set_maintenance(self, on):
+        """Switch maintenance mode (HA as relay for the MAX! software) on or off."""
+        if on and not self.maintenance_on:
+            from .maintenance import MaintenanceRelay
+            relay = MaintenanceRelay(self)
+            try:
+                await relay.start()
+            except OSError as exc:
+                await relay.stop()
+                raise HomeAssistantError(f"Wartungsmodus konnte nicht starten: {exc}") from exc
+            self.relay = relay
+        elif not on and self.relay is not None:
+            relay, self.relay = self.relay, None
+            await relay.stop()
+        self.async_update_listeners()
+
+    async def async_begin_relay(self):
+        """A relayed session starts: finish own Cube I/O and pause it."""
+        async with self._io_lock:
+            self.relay_active = True
+            await self.hass.async_add_executor_job(self._release_connection)
+
+    async def async_end_relay(self):
+        self.relay_active = False
+        self.async_update_listeners()
+        await self.async_request_refresh()
+
+    def read_along(self, line):
+        """Apply a line the Cube sent to the relayed MAX! software."""
+        if not line or len(line) < 2 or line[1] != ":":
+            return
+        kind, arg = line[0], line[2:]
+        if kind == "S":
+            self._apply_command_status(decode_status_line(line))
+            return
+        cube = self.cube
+        if cube is None:
+            return
+        parser = {"H": cube.parse_h_message, "M": cube.parse_m_message,
+                  "C": cube.parse_c_message, "L": cube.parse_l_message}.get(kind)
+        if parser is None:
+            return
+        try:
+            parser(arg)
+        except Exception:  # noqa: BLE001 - a foreign line must never break the relay
+            _LOGGER.debug("Wartungsmodus: Zeile nicht auswertbar: %s", line[:80], exc_info=True)
+            return
+        if kind in ("H", "L"):
+            if getattr(cube, "duty_cycle", None) is not None:
+                self.duty_cycle = cube.duty_cycle
+                self.free_memory_slots = cube.free_memory_slots
+            data = {device.serial: device for device in cube.devices if device.serial}
+            self._track_status(data)
+            self.async_set_updated_data(data)
 
     def _release_connection(self):
         """Close the maxcube-api TCP connection so other short-lived connections
@@ -88,6 +167,9 @@ class CubeCoordinator(DataUpdateCoordinator):
             raise UpdateFailed(f"Cube communication failed: {exc}") from exc
 
     async def _async_update_data(self):
+        if self.relay_active:
+            # The MAX! software is relayed; its traffic keeps the data current.
+            return self.data or {}
         async with self._io_lock:
             try:
                 result = await self.hass.async_add_executor_job(self._sync_update)
@@ -166,7 +248,7 @@ class CubeCoordinator(DataUpdateCoordinator):
     async def async_set_time(self):
         """Set the Cube's clock to Home Assistant's local time (v:, Kazakov's Set_Time)."""
         telegram = encode_set_time(dt_util.now().replace(tzinfo=None))
-        async with self._io_lock:
+        async with self._cube_io():
             try:
                 await self.hass.async_add_executor_job(
                     send_telegram, self.host, self.entry.data[CONF_PORT], telegram
@@ -221,7 +303,7 @@ class CubeCoordinator(DataUpdateCoordinator):
     async def async_load_parameters(self, serial):
         """One explicit configuration read, requested by the device button."""
         address = self._rf_address(serial)
-        async with self._io_lock:
+        async with self._cube_io():
             config = await self.hass.async_add_executor_job(
                 fetch_config, self.host, self.entry.data[CONF_PORT], address
             )
@@ -229,7 +311,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         self.async_update_listeners()
 
     async def async_reconnect(self):
-        async with self._io_lock:
+        async with self._cube_io():
             if self.cube:
                 await self.hass.async_add_executor_job(self.cube.disconnect)
             self.cube = None
@@ -239,7 +321,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         serial = self.entry.data.get("cube_serial") or getattr(self.cube, "serial", None)
         if not serial:
             raise HomeAssistantError("Seriennummer des Cubes unbekannt, Neustart nicht möglich")
-        async with self._io_lock:
+        async with self._cube_io():
             await self.hass.async_add_executor_job(reboot, serial)
             if self.cube:
                 await self.hass.async_add_executor_job(self.cube.disconnect)
@@ -266,7 +348,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         converted = int(value) if key in (
             'max_valve_position', 'valve_offset', 'boost_valve_position',
             'boost_duration', 'window_open_duration') else float(value)
-        async with self._io_lock:
+        async with self._cube_io():
             host, port = self.host, self.entry.data[CONF_PORT]
             fresh = await self.hass.async_add_executor_job(fetch_config, host, port, address)
             updated = replace(fresh, **{key: converted})
@@ -302,7 +384,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         temperature = getattr(dev, "target_temperature", None)
         if temperature is None or not 0 < float(temperature) <= 31.5:
             temperature = getattr(dev, "comfort_temperature", None) or 21.0
-        async with self._io_lock:
+        async with self._cube_io():
             status = await self.hass.async_add_executor_job(
                 send_boost, self.host, self.entry.data[CONF_PORT], int(address), int(room_id), float(temperature)
             )
@@ -325,7 +407,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         address = self._rf_address(serial)
         self._ensure_radio_budget()
         host, port = self.host, self.entry.data[CONF_PORT]
-        async with self._io_lock:
+        async with self._cube_io():
             try:
                 config = await self.hass.async_add_executor_job(fetch_config, host, port, address)
             except (OSError, ValueError, RuntimeError) as exc:
@@ -350,7 +432,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         """Ask the Cube to wake one device up (z: command, one radio burst)."""
         address = self._rf_address(serial)
         self._ensure_radio_budget()
-        async with self._io_lock:
+        async with self._cube_io():
             try:
                 status = await self.hass.async_add_executor_job(
                     send_wakeup, self.host, self.entry.data[CONF_PORT], address
@@ -365,7 +447,7 @@ class CubeCoordinator(DataUpdateCoordinator):
     async def _async_send(self, telegram, what):
         """Send one radio telegram with duty check and S: status handling."""
         self._ensure_radio_budget()
-        async with self._io_lock:
+        async with self._cube_io():
             try:
                 status = await self.hass.async_add_executor_job(
                     send_telegram, self.host, self.entry.data[CONF_PORT], telegram
@@ -401,7 +483,7 @@ class CubeCoordinator(DataUpdateCoordinator):
 
     async def async_reset_error(self):
         """Reset the Cube's error state (r:, no radio command)."""
-        async with self._io_lock:
+        async with self._cube_io():
             try:
                 status = await self.hass.async_add_executor_job(
                     send_telegram, self.host, self.entry.data[CONF_PORT], RESET_ERROR
@@ -429,7 +511,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         return result
 
     async def async_set_target(self, serial, temperature=None, mode=None):
-        async with self._io_lock:
+        async with self._cube_io():
             await self.hass.async_add_executor_job(self._sync_set, serial, temperature, mode)
         await self.async_request_refresh()
 
@@ -467,30 +549,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if not call.data.get("entry_id") or call.data["entry_id"] == co.entry.entry_id:
                     await co.async_reconnect()
         hass.services.async_register(DOMAIN, "reconnect", _reconnect)
-    if not hass.services.has_service(DOMAIN, "portal_capture"):
-        async def _portal_capture(call):
-            from .portal_capture import PortalCapture
-            store = hass.data.setdefault(f"{DOMAIN}_portal_capture", {})
-            if store.get("running"):
-                raise HomeAssistantError("Der Portal-Mitschnitt läuft bereits.")
-            minutes = int(call.data.get("minutes", 10))
-            capture = PortalCapture()
-            status = await capture.start()
-            if not capture.servers:
-                raise HomeAssistantError("Kein Port frei: " + "; ".join(status))
-            store["running"] = True
-            _LOGGER.warning("Portal-Mitschnitt gestartet für %s Minuten: %s", minutes, "; ".join(status))
-
-            async def _stop_later():
-                try:
-                    await asyncio.sleep(minutes * 60)
-                finally:
-                    await capture.stop()
-                    store["running"] = False
-                    _LOGGER.warning("Portal-Mitschnitt beendet, %s Verbindungen aufgezeichnet", capture.requests)
-
-            hass.async_create_background_task(_stop_later(), "maxcube_evolution_portal_capture")
-        hass.services.async_register(DOMAIN, "portal_capture", _portal_capture)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
     return True
 
@@ -504,6 +562,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
         coordinator = hass.data[DOMAIN].pop(entry.entry_id)
+        await coordinator.async_set_maintenance(False)
         if coordinator.cube:
             await hass.async_add_executor_job(coordinator.cube.disconnect)
         if not hass.data[DOMAIN]:

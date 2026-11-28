@@ -46,6 +46,9 @@ class DataUpdateCoordinator:
     async def async_request_refresh(self):
         pass
 
+    def async_set_updated_data(self, data):
+        self.data = data
+
 
 class CoordinatorEntity:
     def __init__(self, coordinator):
@@ -119,6 +122,7 @@ mod("homeassistant.helpers.update_coordinator", DataUpdateCoordinator=DataUpdate
     UpdateFailed=UpdateFailed, CoordinatorEntity=CoordinatorEntity)
 mod("homeassistant.components")
 sys.modules["homeassistant.components"].persistent_notification = sys.modules["homeassistant.components.persistent_notification"]
+mod("homeassistant.components.switch", SwitchEntity=object)
 mod("homeassistant.components.climate", ClimateEntity=object, ClimateEntityFeature=ClimateEntityFeature,
     HVACMode=HVACMode, HVACAction=HVACAction, PRESET_NONE="none", PRESET_BOOST="boost",
     PRESET_COMFORT="comfort", PRESET_ECO="eco", PRESET_AWAY="away")
@@ -273,3 +277,56 @@ _packet = _b64.b64decode(encode_boost(0x123456, 3, 18.5)[2:-2])
 assert _packet.hex() == "000440000000123456" + "03" + "e5", _packet.hex()
 assert _b64.b64decode(encode_boost(0x123456, 3, 21.0)[2:-2])[-1] == 0xC0 | 42
 print("ok: boost telegram carries the setpoint")
+
+
+# Maintenance mode: commands are refused while the MAX! software is relayed,
+# polling does not touch the Cube, and the relayed lines update the data.
+class ReadAlongCube:
+    def __init__(self):
+        self.devices = [FakeDevice()]
+        self.seen = []
+        self.duty_cycle = 7
+        self.free_memory_slots = 30
+
+    def parse_l_message(self, arg):
+        self.seen.append(("L", arg))
+
+    def parse_h_message(self, arg):
+        self.seen.append(("H", arg))
+
+    parse_m_message = parse_c_message = parse_h_message
+
+    def status_of(self, device):
+        return None
+
+    def disconnect(self):
+        pass
+
+
+co_m = integ.CubeCoordinator(Hass(), entry)
+co_m.cube = ReadAlongCube()
+co_m.data = {"KEQ0000001": FakeDevice()}
+asyncio.run(co_m.async_begin_relay())
+assert co_m.relay_active
+try:
+    asyncio.run(co_m.async_boost("KEQ0000001"))
+    raise AssertionError("boost must be refused during a relayed session")
+except HomeAssistantError as exc:
+    assert "Wartungsmodus" in str(exc)
+assert asyncio.run(co_m._async_update_data()) is co_m.data, "no own poll during a session"
+co_m.read_along("L:CwsSlRIYAQ8eAAAA")
+co_m.read_along("S:0a,1,1f")
+co_m.read_along("garbage")
+assert co_m.cube.seen == [("L", "CwsSlRIYAQ8eAAAA")], co_m.cube.seen
+assert co_m.command_error is True and co_m.duty_cycle == 10
+assert list(co_m.data) == ["KEQ0000001"]
+asyncio.run(co_m.async_end_relay())
+assert not co_m.relay_active
+print("ok: relayed session blocks commands, skips polling and reads along")
+
+from custom_components.maxcube_evolution.switch import MaintenanceSwitch  # noqa: E402
+sw = MaintenanceSwitch(co_m)
+assert sw.is_on is False and sw.extra_state_attributes == {"port": 62910}
+assert sw.unique_id.endswith("_maintenance") if hasattr(sw, "unique_id") else sw._attr_unique_id.endswith("_maintenance")
+print("ok: maintenance switch")
+print("ALL OK")

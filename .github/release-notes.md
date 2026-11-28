@@ -1,8 +1,11 @@
-### Behoben
-- **Boost wurde von den Thermostaten ignoriert.** Das Boost-Telegramm enthielt 0 °C als Temperatur; die Thermostate verwerfen das stillschweigend. Jetzt wird wie bei der Core-Integration (maxcube-api) die aktuelle Solltemperatur mitgeschickt.
+### Neu
+- **Wartungsmodus** (Schalter am Cube): Home Assistant vermittelt die MAX!-Software zum Cube. Software und Home Assistant laufen gleichzeitig; zum Anlernen muss Evolution nicht mehr deaktiviert werden. In der Software den Cube wählen, dessen Seriennummer mit **HA** beginnt. Am Cube wird nichts verändert.
 
-### Neu (Test)
-- Aktion **Portal-Mitschnitt** (`maxcube_evolution.portal_capture`): lauscht einige Minuten auf den Ports 80, 443 und 8080 und schreibt Anfragen an das abgeschaltete MAX!-Portal ins Protokoll. Antwortet nicht und ändert nichts am Cube. Läuft nur, wenn man sie startet.
+### Behoben
+- **Boost wurde von den Thermostaten ignoriert.** Das Boost-Telegramm enthält jetzt wie bei der Core-Integration die aktuelle Solltemperatur.
+
+### Entfernt
+- Die Test-Aktion **Portal-Mitschnitt** aus 0.7.1.1. Das MAX!-Portal ist seit 2023 abgeschaltet.
 
 ### Verbessert
 - Alle eigenen Befehle an den Cube und die `S:`-Antwort stehen im Debug-Log.
