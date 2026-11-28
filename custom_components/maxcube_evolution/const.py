@@ -6,3 +6,6 @@ PLATFORMS = ["climate", "binary_sensor", "sensor", "number", "select", "button",
 RADIO_DUTY_LIMIT = 80
 # A Cube clock that is off by more than this is reported under "Störungen".
 CLOCK_TOLERANCE_MINUTES = 10
+AUTO_REBOOT_DEFAULT_MINUTES = 30
+AUTO_REBOOT_MIN_MINUTES = 5
+AUTO_REBOOT_MAX_MINUTES = 240

@@ -311,10 +311,11 @@ asyncio.run(sel.async_select_option("60 min"))
 assert writes == [(thermo, "boost_duration", 60, "valve")], writes
 del co.async_write_parameter
 nums = added(number)
-wall_keys = sorted(n.key for n in nums if n.serial == wall)
+wall_keys = sorted(n.key for n in nums if getattr(n, 'serial', None) == wall)
+assert sum(isinstance(n, number.AutoRebootMinutes) for n in nums) == 1, 'auto reboot minutes on the Cube'
 assert wall_keys == sorted(number.WALL_KEYS), wall_keys
-assert not any(n.key == "boost_duration" for n in nums)
-assert next(n for n in nums if n.serial == wall and n.key == "temperature_offset").native_value == 0
+assert not any(getattr(n, "key", None) == "boost_duration" for n in nums)
+assert next(n for n in nums if getattr(n, "serial", None) == wall and n.key == "temperature_offset").native_value == 0
 print("ok: boost select with 60 min, wall thermostat numbers ->", wall_keys)
 try:
     asyncio.run(co.async_write_parameter(wall, "max_valve_position", 50, "valve"))

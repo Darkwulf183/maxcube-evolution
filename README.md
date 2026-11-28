@@ -26,6 +26,7 @@ Home-Assistant-Integration für das **eQ-3 MAX! Cube LAN Gateway** mit Heizkörp
 - **Diagnose herunterladen** mit allen Statusdaten für die Fehlersuche
 - **Automatische Suche** des Cubes im Netzwerk. Ein über die Suche eingerichteter Cube wird nach einem IP-Wechsel (DHCP) wiedergefunden, und die neue Adresse wird gespeichert.
 - **Tasten am Cube:** Neustart, Uhrzeit setzen, Fehler zurücksetzen; dazu Dienste zum Neuverbinden und Neustarten
+- **Automatischer Neustart:** startet den Cube per UDP neu, wenn er eine einstellbare Zeit nicht erreichbar war
 - **Wartungsmodus:** Home Assistant vermittelt die MAX!-Software zum Cube, damit beide gleichzeitig laufen können (z. B. zum Anlernen)
 - **Übernahme aus der Core-Integration**: Entitäts-IDs, Automationen, Dashboards und Verlauf bleiben erhalten
 
@@ -137,6 +138,18 @@ Nach einem Stromausfall startet der Cube mit einer falschen Uhrzeit, oft im Jahr
 ### Neustart des Cubes
 
 Die Taste **Neustart** am Cube (oder die Aktion `maxcube_evolution.reboot`) startet den Cube per UDP neu. Das ist kein Werksreset: Räume, Geräte und Einstellungen bleiben erhalten. Danach geht die Uhr des Cubes meist falsch, also anschließend **Uhrzeit setzen** drücken. Die Geräte zeigen eine Weile „Keine Daten“, bis sie sich wieder melden.
+
+### Automatischer Neustart
+
+Mit dem Schalter **Automatischer Neustart** am Cube startet Evolution den Cube selbst neu, wenn er länger nicht erreichbar war. Die Zeit stellst du mit **Neustart nach** ein (5 bis 240 Minuten, Standard 30).
+
+- Der Neustart geht per UDP an die Seriennummer, er funktioniert also auch, wenn die TCP-Verbindung hängt oder ein anderes Programm den Cube blockiert.
+- Nach einem automatischen Neustart wartet Evolution mindestens die eingestellte Zeit, bevor es wieder neu startet. Ein Cube, der ganz ausgefallen ist, wird also nicht dauernd neu gestartet.
+- Ist die Software im **Wartungsmodus** verbunden, startet Evolution nie neu.
+- Geht die Uhr des Cubes nach dem Neustart falsch, setzt Evolution sie selbst.
+- Jeder automatische Neustart erscheint als Benachrichtigung in Home Assistant. Die Attribute des Schalters zeigen, seit wann der Cube nicht erreichbar ist, wann zuletzt neu gestartet wurde und wie oft.
+
+Der Schalter ist nach der Installation aus. Ein Cube, der ganz ohne Strom ist oder in einem anderen Netz (VLAN) steht, lässt sich so nicht neu starten.
 
 ### Fehlersuche im Detail
 

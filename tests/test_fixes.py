@@ -330,3 +330,80 @@ assert sw.is_on is False and sw.extra_state_attributes == {"port": 62910}
 assert sw.unique_id.endswith("_maintenance") if hasattr(sw, "unique_id") else sw._attr_unique_id.endswith("_maintenance")
 print("ok: maintenance switch")
 print("ALL OK")
+
+
+# Reboot watchdog: reboots over UDP after the configured time without contact,
+# never in a loop, never during a relayed session, and fixes the clock after.
+import time as _time  # noqa: E402
+
+reboots = []
+integ.reboot = lambda serial: reboots.append(serial)
+
+
+class WatchHass(Hass):
+    def __init__(self):
+        self.tasks = []
+        self.config_entries = types.SimpleNamespace(async_update_entry=self._update)
+
+    def _update(self, entry, data):
+        entry.data = data
+
+    def async_create_task(self, coro):
+        self.tasks.append(coro.__qualname__)
+        coro.close()
+
+
+entry_w = types.SimpleNamespace(data={"host": "1.2.3.4", "port": 62910, "cube_serial": "KEQ0000009"},
+                                options={}, entry_id="EW")
+co_w = integ.CubeCoordinator(WatchHass(), entry_w)
+
+
+async def failing_poll():
+    raise UpdateFailed("weg")
+
+co_w._poll = failing_poll
+
+
+def poll():
+    try:
+        asyncio.run(co_w._async_update_data())
+    except UpdateFailed:
+        pass
+
+
+co_w.last_success = _time.monotonic() - 31 * 60
+poll()
+assert reboots == [], "watchdog is off by default"
+co_w.async_configure_auto_reboot(enabled=True)
+assert co_w.auto_reboot_enabled and co_w.auto_reboot_minutes == 30
+poll()
+assert reboots == ["KEQ0000009"] and co_w.auto_reboot_count == 1, reboots
+poll()
+assert reboots == ["KEQ0000009"], "no second reboot within the waiting time"
+co_w._last_auto_reboot_mono -= 31 * 60
+co_w.relay_active = True
+poll()
+assert reboots == ["KEQ0000009"], "never while the MAX! software is relayed"
+co_w.relay_active = False
+co_w.async_configure_auto_reboot(minutes=60)
+poll()
+assert reboots == ["KEQ0000009"], "a longer time is respected"
+co_w.async_configure_auto_reboot(minutes=5)
+co_w.last_success = _time.monotonic() - 2 * 60
+poll()
+assert reboots == ["KEQ0000009"], "reachable recently: no reboot"
+print("ok: watchdog reboots once after the set time, not in a loop, not while relayed")
+
+import datetime as _dt  # noqa: E402
+co_w.cube = types.SimpleNamespace(cube_time=_dt.datetime(2011, 1, 1), disconnect=lambda: None)
+co_w._clock_check_pending = True
+co_w._note_success()
+assert co_w.hass.tasks == ["CubeCoordinator._auto_set_time"], co_w.hass.tasks
+assert not co_w._clock_check_pending
+print("ok: wrong clock after an automatic reboot is set")
+
+from custom_components.maxcube_evolution.switch import AutoRebootSwitch  # noqa: E402
+sw_a = AutoRebootSwitch(co_w)
+assert sw_a.is_on is True and sw_a.extra_state_attributes["automatische_neustarts"] == 1
+print("ok: auto reboot switch")
+print("ALL OK")

@@ -1,14 +1,5 @@
 ### Neu
-- **Wartungsmodus** (Schalter am Cube): Home Assistant vermittelt die MAX!-Software zum Cube. Software und Home Assistant laufen gleichzeitig; zum Anlernen muss Evolution nicht mehr deaktiviert werden. In der Software den Cube wählen, dessen Seriennummer mit **HA** beginnt. Am Cube wird nichts verändert.
-
-### Behoben
-- **Boost wurde von den Thermostaten ignoriert.** Das Boost-Telegramm enthält jetzt wie bei der Core-Integration die aktuelle Solltemperatur.
-
-### Entfernt
-- Die Test-Aktion **Portal-Mitschnitt** aus 0.7.1.1. Das MAX!-Portal ist seit 2023 abgeschaltet.
-
-### Verbessert
-- Alle eigenen Befehle an den Cube und die `S:`-Antwort stehen im Debug-Log.
+- **Automatischer Neustart** (Schalter am Cube) mit **Neustart nach** (5–240 min, Standard 30): Ist der Cube so lange nicht erreichbar, startet Evolution ihn per UDP neu. Danach wartet es mindestens die eingestellte Zeit, bevor es wieder neu startet; im Wartungsmodus mit verbundener Software nie. Geht die Uhr des Cubes danach falsch, wird sie automatisch gesetzt. Jeder Neustart erscheint als Benachrichtigung. Standardmäßig aus.
 
 ### Installation
 HACS → ⋮ → Benutzerdefinierte Repositories → `https://github.com/Darkwulf183/maxcube-evolution` (Typ: Integration). Danach Home Assistant neu starten.

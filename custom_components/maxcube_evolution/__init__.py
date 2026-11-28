@@ -1,6 +1,7 @@
 """MAX! Cube Evolution – UI-managed local polling integration."""
 from datetime import timedelta
 import asyncio
+import time
 from contextlib import asynccontextmanager
 from .discovery import discover, reboot
 import logging
@@ -20,7 +21,10 @@ from homeassistant.components import persistent_notification
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from .const import DOMAIN, DEFAULT_INTERVAL, PLATFORMS, RADIO_DUTY_LIMIT
+from .const import (
+    AUTO_REBOOT_DEFAULT_MINUTES, CLOCK_TOLERANCE_MINUTES, DEFAULT_INTERVAL, DOMAIN,
+    PLATFORMS, RADIO_DUTY_LIMIT,
+)
 from .migration import async_migrate_core_entities, format_result
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,6 +51,88 @@ class CubeCoordinator(DataUpdateCoordinator):
         # Maintenance mode: Home Assistant relays the MAX! software to the Cube.
         self.relay = None
         self.relay_active = False
+        # Reboot watchdog: last successful contact with the Cube (monotonic).
+        self.last_success = time.monotonic()
+        self.last_success_at = None
+        self.last_auto_reboot = None
+        self.auto_reboot_count = 0
+        self._last_auto_reboot_mono = None
+        self._clock_check_pending = False
+
+    # --- reboot watchdog ----------------------------------------------------
+    @property
+    def auto_reboot_enabled(self):
+        return bool(self.entry.data.get("auto_reboot", False))
+
+    @property
+    def auto_reboot_minutes(self):
+        return int(self.entry.data.get("auto_reboot_minutes", AUTO_REBOOT_DEFAULT_MINUTES))
+
+    def async_configure_auto_reboot(self, enabled=None, minutes=None):
+        """Store the watchdog settings in the entry data (no reload)."""
+        data = dict(self.entry.data)
+        if enabled is not None:
+            data["auto_reboot"] = bool(enabled)
+        if minutes is not None:
+            data["auto_reboot_minutes"] = int(minutes)
+        self.hass.config_entries.async_update_entry(self.entry, data=data)
+        self.async_update_listeners()
+
+    @property
+    def unreachable_minutes(self):
+        """Minutes since the last successful contact with the Cube."""
+        return int((time.monotonic() - self.last_success) // 60)
+
+    def _note_success(self):
+        self.last_success = time.monotonic()
+        self.last_success_at = dt_util.now()
+        if self._clock_check_pending:
+            self._clock_check_pending = False
+            offset = self.clock_offset_minutes
+            if offset is not None and abs(offset) > CLOCK_TOLERANCE_MINUTES:
+                _LOGGER.warning("MAX! Cube: Uhr nach dem automatischen Neustart %s min daneben, wird gesetzt", offset)
+                self.hass.async_create_task(self._auto_set_time())
+
+    async def _auto_set_time(self):
+        try:
+            await self.async_set_time()
+        except HomeAssistantError as exc:
+            _LOGGER.warning("MAX! Cube: Uhrzeit nach Neustart nicht gesetzt: %s", exc)
+
+    async def _maybe_auto_reboot(self):
+        """Reboot the Cube over UDP when it has been unreachable for too long."""
+        if not self.auto_reboot_enabled or self.relay_active:
+            return False
+        limit = self.auto_reboot_minutes * 60
+        now = time.monotonic()
+        if now - self.last_success < limit:
+            return False
+        if self._last_auto_reboot_mono is not None and now - self._last_auto_reboot_mono < limit:
+            return False
+        serial = self.entry.data.get("cube_serial") or getattr(self.cube, "serial", None)
+        if not serial:
+            return False
+        minutes = int((now - self.last_success) // 60)
+        _LOGGER.warning("MAX! Cube seit %s min nicht erreichbar, automatischer Neustart", minutes)
+        try:
+            await self.hass.async_add_executor_job(reboot, serial)
+        except OSError as exc:
+            _LOGGER.warning("MAX! Cube: automatischer Neustart fehlgeschlagen: %s", exc)
+            return False
+        self._last_auto_reboot_mono = now
+        self.last_auto_reboot = dt_util.now()
+        self.auto_reboot_count += 1
+        self._clock_check_pending = True
+        await self.hass.async_add_executor_job(self._drop_cube)
+        persistent_notification.async_create(
+            self.hass,
+            f"Der MAX! Cube war {minutes} Minuten nicht erreichbar und wurde automatisch neu gestartet. "
+            "Falls seine Uhr danach falsch geht, setzt Evolution sie selbst.",
+            title="MAX! Cube neu gestartet",
+            notification_id=f"{DOMAIN}_auto_reboot_{self.entry.entry_id}",
+        )
+        self.async_update_listeners()
+        return True
 
     @asynccontextmanager
     async def _cube_io(self):
@@ -120,6 +206,7 @@ class CubeCoordinator(DataUpdateCoordinator):
                 self.free_memory_slots = cube.free_memory_slots
             data = {device.serial: device for device in cube.devices if device.serial}
             self._track_status(data)
+            self.last_success = time.monotonic()
             self.async_set_updated_data(data)
 
     def _release_connection(self):
@@ -170,6 +257,15 @@ class CubeCoordinator(DataUpdateCoordinator):
         if self.relay_active:
             # The MAX! software is relayed; its traffic keeps the data current.
             return self.data or {}
+        try:
+            result = await self._poll()
+        except UpdateFailed:
+            await self._maybe_auto_reboot()
+            raise
+        self._note_success()
+        return result
+
+    async def _poll(self):
         async with self._io_lock:
             try:
                 result = await self.hass.async_add_executor_job(self._sync_update)

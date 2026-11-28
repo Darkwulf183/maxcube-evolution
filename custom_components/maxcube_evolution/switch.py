@@ -11,7 +11,7 @@ from .maintenance import TCP_PORT
 
 async def async_setup_entry(hass, entry, async_add_entities):
     co = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([MaintenanceSwitch(co)])
+    async_add_entities([MaintenanceSwitch(co), AutoRebootSwitch(co)])
 
 
 class MaintenanceSwitch(CubeHubEntity, SwitchEntity):
@@ -60,3 +60,44 @@ class MaintenanceSwitch(CubeHubEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs):
         await self.coordinator.async_set_maintenance(False)
+
+
+class AutoRebootSwitch(CubeHubEntity, SwitchEntity):
+    """Reboot the Cube over UDP when it has been unreachable for a while.
+
+    The time is set with the number "Neustart nach". After a reboot the
+    watchdog waits at least that long again, so the Cube is never rebooted in a
+    loop. Never while the MAX! software is relayed in maintenance mode.
+    """
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_name = "Automatischer Neustart"
+    _attr_icon = "mdi:restart-alert"
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.cube_device_id}_auto_reboot"
+
+    @property
+    def available(self):
+        return True
+
+    @property
+    def is_on(self):
+        return self.coordinator.auto_reboot_enabled
+
+    @property
+    def extra_state_attributes(self):
+        co = self.coordinator
+        return {
+            "neustart_nach_minuten": co.auto_reboot_minutes,
+            "nicht_erreichbar_seit_minuten": co.unreachable_minutes,
+            "letzter_automatischer_neustart": co.last_auto_reboot.isoformat() if co.last_auto_reboot else None,
+            "automatische_neustarts": co.auto_reboot_count,
+        }
+
+    async def async_turn_on(self, **kwargs):
+        self.coordinator.async_configure_auto_reboot(enabled=True)
+
+    async def async_turn_off(self, **kwargs):
+        self.coordinator.async_configure_auto_reboot(enabled=False)

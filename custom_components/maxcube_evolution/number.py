@@ -2,9 +2,9 @@
 from dataclasses import replace
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.const import EntityCategory
-from .const import DOMAIN
+from .const import AUTO_REBOOT_MAX_MINUTES, AUTO_REBOOT_MIN_MINUTES, DOMAIN
 from homeassistant.helpers import entity_registry as er
-from .entity import CubeEntity
+from .entity import CubeEntity, CubeHubEntity
 
 # key, label, min, max, step, unit, command family
 PARAMS = (
@@ -28,7 +28,7 @@ WALL_KEYS = {
 
 async def async_setup_entry(hass,entry,async_add_entities):
     co=hass.data[DOMAIN][entry.entry_id]
-    entities=[]
+    entities=[AutoRebootMinutes(co)]
     for serial,dev in co.data.items():
         if dev.is_thermostat():
             entities += [CubeNumber(co,serial,*param) for param in PARAMS]
@@ -65,3 +65,32 @@ class CubeNumber(CubeEntity, NumberEntity):
         return getattr(config,self.key) if config else None
     async def async_set_native_value(self,value):
         await self.coordinator.async_write_parameter(self.serial,self.key,value,self.family)
+
+
+
+class AutoRebootMinutes(CubeHubEntity, NumberEntity):
+    """How long the Cube may be unreachable before the watchdog reboots it."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_name = "Neustart nach"
+    _attr_icon = "mdi:timer-refresh-outline"
+    _attr_native_min_value = AUTO_REBOOT_MIN_MINUTES
+    _attr_native_max_value = AUTO_REBOOT_MAX_MINUTES
+    _attr_native_step = 5
+    _attr_native_unit_of_measurement = "min"
+    _attr_mode = NumberMode.BOX
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.cube_device_id}_auto_reboot_minutes"
+
+    @property
+    def available(self):
+        return True
+
+    @property
+    def native_value(self):
+        return self.coordinator.auto_reboot_minutes
+
+    async def async_set_native_value(self, value):
+        self.coordinator.async_configure_auto_reboot(minutes=int(value))
