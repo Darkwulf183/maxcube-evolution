@@ -4,6 +4,7 @@
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
 [![Validate](https://github.com/Darkwulf183/maxcube-evolution/actions/workflows/validate.yml/badge.svg)](https://github.com/Darkwulf183/maxcube-evolution/actions/workflows/validate.yml)
+[![Tests](https://github.com/Darkwulf183/maxcube-evolution/actions/workflows/tests.yml/badge.svg)](https://github.com/Darkwulf183/maxcube-evolution/actions/workflows/tests.yml)
 ![Version](https://img.shields.io/github/v/release/Darkwulf183/maxcube-evolution)
 
 Home-Assistant-Integration für das **eQ-3 MAX! Cube LAN Gateway** mit Heizkörperthermostaten, Wandthermostaten und Fensterkontakten. Sie ist der Nachfolger der Core-Integration `maxcube`: komplett über die Oberfläche einrichtbar, mit **Thermostat-Parametern, Boost-Telegramm, Cube-Diagnose** und einer **Taste zum Übernehmen der alten Core-Entitäten**.
@@ -11,16 +12,19 @@ Home-Assistant-Integration für das **eQ-3 MAX! Cube LAN Gateway** mit Heizkörp
 ## Funktionen
 
 - **Thermostate** als Klima-Entitäten: Automatik, Manuell, Aus, Boost, Komfort, Eco, Urlaub
+- **Urlaubsmodus mit Enddatum** über die Aktion `maxcube_evolution.set_vacation`
 - **Echter MAX!-Boost**: Es wird das Boost-Telegramm gesendet, keine Ersatz-Temperatur
 - **Ventilöffnung** je Heizkörperthermostat als Sensor
 - **Fensterkontakte** und **Batteriestatus** als Binärsensoren
-- **Parameter der Heizkörperthermostate** einstellbar: Komfort-, Eco-, Min-/Max-Temperatur, Offset, Fenster-offen-Temperatur und -Dauer, Boost-Dauer und -Ventilöffnung, maximale Ventilöffnung, Ventil-Offset
+- **Parameter der Heizkörperthermostate** einstellbar: Komfort-, Eco-, Min-/Max-Temperatur, Offset, Fenster-offen-Temperatur und -Dauer, Boost-Dauer (bis 60 min) und -Ventilöffnung, maximale Ventilöffnung, Ventil-Offset
+- **Parameter der Wandthermostate** einstellbar: Komfort-, Eco-, Min-/Max-Temperatur, Offset, Fenster-offen-Temperatur
+- **Anzeige am Wandthermostat** umschaltbar zwischen Ist- und Solltemperatur
 - **Cube-Diagnose**: Funkauslastung (Duty Cycle), freie Speicherplätze, Befehlsfehler, Anzahl der Geräte mit Funkproblem
 - **Funk-Diagnose je Gerät**: Funkverbindung, Fehler-Bit und Bediensperre, direkt aus den Statusdaten des Cubes
 - **Nicht synchrone Thermostate reparieren**: Konfiguration erneut senden, Gerät aufwecken
 - **Diagnose herunterladen** mit allen Statusdaten für die Fehlersuche
-- **Automatische Suche** des Cubes im Netzwerk. Ein über die Suche eingerichteter Cube wird nach einem IP-Wechsel (DHCP) wiedergefunden.
-- **Dienste** zum Neuverbinden und Neustarten des Cubes
+- **Automatische Suche** des Cubes im Netzwerk. Ein über die Suche eingerichteter Cube wird nach einem IP-Wechsel (DHCP) wiedergefunden, und die neue Adresse wird gespeichert.
+- **Dienste** zum Neuverbinden und Neustarten des Cubes, Taste **Fehler zurücksetzen** am Cube
 - **Übernahme aus der Core-Integration**: Entitäts-IDs, Automationen, Dashboards und Verlauf bleiben erhalten
 
 Das Funkprotokoll für Parameter und Boost stammt aus [MAX! Home Automation](http://www.dmitry-kazakov.de/ada/max_home_automation.htm) von Dmitry A. Kazakov und wurde Byte für Byte damit abgeglichen.
@@ -59,12 +63,31 @@ Das Funkprotokoll für Parameter und Boost stammt aus [MAX! Home Automation](htt
 
 ### Thermostat-Parameter ändern
 
-Die Parameter-Entitäten eines Heizkörperthermostats sind zuerst „nicht verfügbar“. Das ist Absicht, damit nichts Ungeprüftes geschrieben wird.
+Die Parameter-Entitäten eines Heizkörper- oder Wandthermostats sind zuerst „nicht verfügbar“. Das ist Absicht, damit nichts Ungeprüftes geschrieben wird.
 
 1. Am Thermostat-Gerät **Konfiguration laden** drücken
 2. Danach den gewünschten Wert ändern. Die Integration liest die aktuelle Konfiguration vor dem Schreiben frisch ein, damit nichts anderes überschrieben wird, und liest sie danach zur Kontrolle noch einmal.
 
-Jeder geänderte Wert ist ein Funkbefehl und zählt zur Funkauslastung des Cubes.
+Jeder geänderte Wert ist ein Funkbefehl und zählt zur Funkauslastung des Cubes. Ab 80 % Funkauslastung lehnt die Integration Änderungen ab.
+
+Die Boost-Dauer ist eine Auswahl, weil das Thermostat nur 0–30 Minuten in 5er-Schritten oder 60 Minuten kennt. Wandthermostate haben keine Fenster-offen-Dauer und keine Ventil-Einstellungen.
+
+### Anzeige am Wandthermostat
+
+Mit den Tasten **Anzeige: Isttemperatur** und **Anzeige: Solltemperatur** am Wandthermostat stellst du ein, was das Display zeigt. Der Cube meldet die aktuelle Einstellung nicht zurück, deshalb sind es zwei Tasten statt eines Schalters.
+
+### Urlaubsmodus mit Enddatum
+
+Die Aktion `maxcube_evolution.set_vacation` setzt ein Thermostat bis zu einem Zeitpunkt in den Urlaubsmodus. Danach kehrt es selbst in den Automatikmodus zurück. Die Zeit wird auf 30 Minuten abgerundet.
+
+```yaml
+action: maxcube_evolution.set_vacation
+target:
+  entity_id: climate.bad_thermostat
+data:
+  end_time: "2026-12-27 18:00:00"
+  temperature: 12
+```
 
 ## Funkprobleme finden und beheben
 
@@ -83,10 +106,12 @@ Wenn ein Heizkörperthermostat nicht mehr synchron ist:
 
 1. **Funkauslastung** am Cube prüfen. Liegt sie hoch, erst warten, bis sie gesunken ist.
 2. Am Thermostat **Aufwecken** drücken. Das ist ein Funkbefehl.
-3. **Konfiguration erneut senden** drücken. Die Integration liest die im Cube gespeicherte Konfiguration und schickt sie noch einmal an das Thermostat, wie „An Gerät senden“ in der MAX!-Software. Das sind zwei Funkbefehle.
+3. **Konfiguration erneut senden** drücken. Die Integration liest die im Cube gespeicherte Konfiguration und schickt sie noch einmal an das Thermostat, wie „An Gerät senden“ in der MAX!-Software. Das sind zwei Funkbefehle beim Heizkörperthermostat, einer beim Wandthermostat.
 4. Bleibt die **Funkverbindung** gestört: Batterien prüfen, Abstand oder Störquellen zum Cube prüfen. Steht ein Gerät unter „Cube nicht bekannt“, muss es neu angelernt werden.
 
 Beide Tasten verweigern den Dienst, solange die Funkauslastung bei 80 % oder höher liegt.
+
+Meldet der Cube bei **Befehlsfehler** dauerhaft „Fehler“, setzt die Taste **Fehler zurücksetzen** am Cube den Fehlerzustand zurück. Das ist kein Funkbefehl.
 
 Für eine genauere Fehlersuche: **Einstellungen → Geräte & Dienste → MAX! Cube Evolution → ⋮ → Diagnose herunterladen**. Die Datei enthält Statusbits, Werte und geladene Konfigurationen aller Geräte. IP-Adresse und Cube-Seriennummer sind darin unkenntlich gemacht.
 
@@ -109,8 +134,9 @@ Danach heißen die Entitäten wieder wie vorher, z. B. `climate.bad_thermostat`.
 |---|---|
 | `maxcube_evolution.reconnect` | Trennt die TCP-Verbindung und aktualisiert den Cube |
 | `maxcube_evolution.reboot` | Startet den Cube per UDP neu (kein Werksreset) |
+| `maxcube_evolution.set_vacation` | Urlaubsmodus mit Enddatum für ein Thermostat (siehe oben) |
 
-Beide Dienste haben das optionale Feld `entry_id`. Ohne Angabe gilt der Dienst für alle eingerichteten Cubes.
+`reconnect` und `reboot` haben das optionale Feld `entry_id`. Ohne Angabe gilt der Dienst für alle eingerichteten Cubes.
 
 ## Funkauslastung (Duty Cycle)
 
@@ -125,6 +151,17 @@ Der Cube darf nur begrenzt funken. Erreicht die Funkauslastung **100 %**, sendet
 - **„Cube reported a command error“ / „Cube meldet einen Fehler“:** Meist ist die Funkauslastung zu hoch oder die Funkverbindung zum Gerät gestört. Etwas warten und erneut versuchen.
 - **Antennensymbol am Thermostat blinkt:** siehe [Funkprobleme finden und beheben](#funkprobleme-finden-und-beheben).
 - Weitere Details stehen im Protokoll unter **Einstellungen → System → Protokolle**, Suchbegriffe `maxcube_evolution` und `maxcube`.
+
+## Entwicklung
+
+Die Tests laufen bei jedem Push auf GitHub. Lokal:
+
+```bash
+pip install "maxcube-api==0.4.3"
+python tests/run_all.py
+```
+
+Die Tests prüfen unter anderem die Kodierung aller Funkbefehle gegen echte Cube-Antworten (aus der Testsuite von `maxcube-api`).
 
 ## Deinstallieren
 

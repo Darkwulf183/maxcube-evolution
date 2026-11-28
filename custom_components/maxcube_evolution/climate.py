@@ -2,12 +2,30 @@
 from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature, HVACMode, HVACAction, PRESET_NONE, PRESET_BOOST, PRESET_COMFORT, PRESET_ECO, PRESET_AWAY
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from maxcube.device import MAX_DEVICE_MODE_AUTOMATIC as AUTO, MAX_DEVICE_MODE_MANUAL as MANUAL, MAX_DEVICE_MODE_BOOST as BOOST, MAX_DEVICE_MODE_VACATION as VACATION
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv, entity_platform
+from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .entity import CubeEntity
+
+try:  # newer Home Assistant versions replaced voluptuous with probatio
+    import probatio as schema
+except ImportError:  # older Home Assistant versions
+    import voluptuous as schema
+
+SERVICE_SET_VACATION = "set_vacation"
 
 async def async_setup_entry(hass, entry, async_add_entities):
     co=hass.data[DOMAIN][entry.entry_id]
     async_add_entities([CubeClimate(co,s) for s,d in co.data.items() if d.is_thermostat() or d.is_wallthermostat()])
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        SERVICE_SET_VACATION,
+        {
+            schema.Required("end_time"): cv.datetime,
+            schema.Required("temperature"): schema.All(schema.Coerce(float), schema.Range(min=4.5, max=30.5)),
+        },
+        "async_set_vacation",
+    )
 
 class CubeClimate(CubeEntity,ClimateEntity):
     _attr_name = None
@@ -78,6 +96,13 @@ class CubeClimate(CubeEntity,ClimateEntity):
         mapping={PRESET_COMFORT:(d.comfort_temperature,MANUAL),PRESET_ECO:(d.eco_temperature,MANUAL),"on":(30.5,MANUAL),PRESET_AWAY:(None,VACATION),PRESET_NONE:(None,AUTO)}
         if preset_mode not in mapping:raise ValueError(f"Unsupported preset {preset_mode}")
         await self.coordinator.async_set_target(self.serial,*mapping[preset_mode])
+    async def async_set_vacation(self, end_time, temperature):
+        """Vacation mode until end_time (local time, rounded down to 30 minutes)."""
+        if end_time.tzinfo is not None:
+            end_time = dt_util.as_local(end_time).replace(tzinfo=None)
+        if end_time <= dt_util.now().replace(tzinfo=None):
+            raise HomeAssistantError("Das Ende des Urlaubs liegt in der Vergangenheit")
+        await self.coordinator.async_set_vacation(self.serial, temperature, end_time)
     async def async_turn_off(self):
         await self.async_set_hvac_mode(HVACMode.OFF)
     async def async_turn_on(self):

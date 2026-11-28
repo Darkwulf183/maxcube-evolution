@@ -18,3 +18,30 @@ reconnect:
       example: abc123
       selector:
         text:
+set_vacation:
+  name: Urlaubsmodus mit Enddatum
+  description: >-
+    Setzt ein MAX!-Thermostat bis zum angegebenen Zeitpunkt in den Urlaubsmodus.
+    Danach kehrt es selbst in den Automatikmodus zurück. Die Zeit wird auf 30 Minuten abgerundet.
+  target:
+    entity:
+      integration: maxcube_evolution
+      domain: climate
+  fields:
+    end_time:
+      name: Ende
+      description: Datum und Uhrzeit, zu der der Urlaubsmodus endet.
+      required: true
+      selector:
+        datetime:
+    temperature:
+      name: Temperatur
+      description: Solltemperatur während des Urlaubs.
+      required: true
+      default: 12
+      selector:
+        number:
+          min: 4.5
+          max: 30.5
+          step: 0.5
+          unit_of_measurement: "°C"

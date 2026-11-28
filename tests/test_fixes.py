@@ -1,0 +1,265 @@
+"""Stub-based checks for the 0.2.4 fixes (no Home Assistant available here)."""
+import asyncio
+import sys
+import types
+import enum
+
+import os
+import pathlib
+import sys
+
+_HERE = pathlib.Path(__file__).resolve().parent
+PKG_ROOT = str(_HERE.parent)
+sys.path.insert(0, str(_HERE))
+if os.environ.get("MAXCUBE_API_PATH"):
+    sys.path.insert(0, os.environ["MAXCUBE_API_PATH"])
+
+
+def mod(name, **attrs):
+    m = types.ModuleType(name)
+    m.__dict__.update(attrs)
+    sys.modules[name] = m
+    return m
+
+
+class HomeAssistantError(Exception):
+    pass
+
+
+class ConfigEntryNotReady(Exception):
+    pass
+
+
+class UpdateFailed(Exception):
+    pass
+
+
+class DataUpdateCoordinator:
+    def __init__(self, hass, logger, name, update_interval):
+        self.hass = hass
+        self.data = None
+        self.last_update_success = True
+
+    def async_update_listeners(self):
+        pass
+
+    async def async_request_refresh(self):
+        pass
+
+
+class CoordinatorEntity:
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
+
+    @property
+    def available(self):
+        return self.coordinator.last_update_success
+
+
+class DeviceInfo(dict):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+
+
+registry_calls = []
+
+
+class StrEnum(str, enum.Enum):
+    pass
+
+
+class HVACMode(StrEnum):
+    OFF = "off"; AUTO = "auto"; HEAT = "heat"
+
+
+class HVACAction(StrEnum):
+    OFF = "off"; HEATING = "heating"; IDLE = "idle"
+
+
+class ClimateEntityFeature(enum.IntFlag):
+    TARGET_TEMPERATURE = 1; PRESET_MODE = 16; TURN_OFF = 128; TURN_ON = 256
+
+
+mod("homeassistant")
+mod("homeassistant.config_entries", ConfigEntry=object, ConfigFlow=object, OptionsFlow=object)
+mod("homeassistant.const", CONF_HOST="host", CONF_PORT="port", ATTR_TEMPERATURE="temperature",
+    UnitOfTemperature=types.SimpleNamespace(CELSIUS="°C"), PERCENTAGE="%",
+    EntityCategory=types.SimpleNamespace(CONFIG="config", DIAGNOSTIC="diagnostic"))
+mod("homeassistant.core", HomeAssistant=object)
+mod("homeassistant.exceptions", ConfigEntryNotReady=ConfigEntryNotReady, HomeAssistantError=HomeAssistantError)
+mod("homeassistant.helpers")
+class DeviceRegistry:
+    def async_get_or_create(self, *, config_entry_id, identifiers=None, via_device_id=None, **kw):
+        pass
+
+
+registry_calls_holder = []
+
+
+class FakeRegistry:
+    def async_get_or_create(self, **kw):
+        registry_calls.append(kw)
+        return types.SimpleNamespace(id="DEVREG-CUBE")
+
+
+mod("homeassistant.helpers.device_registry", DeviceInfo=DeviceInfo, DeviceRegistry=DeviceRegistry,
+    async_get=lambda hass: FakeRegistry())
+mod("homeassistant.helpers.entity_registry", async_get=lambda hass: None, RegistryEntry=object, EntityRegistry=object)
+registered_services = []
+mod("homeassistant.helpers.config_validation", datetime=lambda v: v)
+mod("homeassistant.helpers.entity_platform", async_get_current_platform=lambda: types.SimpleNamespace(
+    async_register_entity_service=lambda *a, **k: registered_services.append(a)))
+mod("homeassistant.util")
+mod("homeassistant.util.dt", now=lambda: __import__("datetime").datetime.now(), as_local=lambda d: d)
+mod("voluptuous", Required=lambda k, **kw: k, All=lambda *a: a, Coerce=lambda t: t, Range=lambda **k: k)
+mod("homeassistant.helpers.entity", entity_sources=lambda hass: {})
+mod("homeassistant.components.persistent_notification", async_create=lambda *a, **k: None)
+sys.modules["homeassistant.helpers"].device_registry = sys.modules["homeassistant.helpers.device_registry"]
+mod("homeassistant.helpers.update_coordinator", DataUpdateCoordinator=DataUpdateCoordinator,
+    UpdateFailed=UpdateFailed, CoordinatorEntity=CoordinatorEntity)
+mod("homeassistant.components")
+sys.modules["homeassistant.components"].persistent_notification = sys.modules["homeassistant.components.persistent_notification"]
+mod("homeassistant.components.climate", ClimateEntity=object, ClimateEntityFeature=ClimateEntityFeature,
+    HVACMode=HVACMode, HVACAction=HVACAction, PRESET_NONE="none", PRESET_BOOST="boost",
+    PRESET_COMFORT="comfort", PRESET_ECO="eco", PRESET_AWAY="away")
+
+
+class FakeDevice:
+    serial = "KEQ0000001"; rf_address = "0a1b2c"; room_id = 1; type = 3; name = "Wand"
+    mode = 1; target_temperature = 21.0; valve_position = None
+
+    def is_thermostat(self):
+        return False
+
+    def is_wallthermostat(self):
+        return True
+
+
+class FakeCube:
+    instances = []
+
+    def __init__(self, host, port):
+        self.serial = "KEQ9999999"
+        self.devices = [FakeDevice()]
+        self.connected = True
+        self.use_persistent_connection = True
+        FakeCube.instances.append(self)
+
+    def update(self):
+        self.connected = True
+
+    def disconnect(self):
+        self.connected = False
+
+    def set_temperature_mode(self, device, temperature, mode):
+        self.connected = True
+        return None  # maxcube-api versions that return nothing must not count as failure
+
+    def room_by_id(self, rid):
+        return types.SimpleNamespace(name="Bad")
+
+    def devices_by_room(self, room):
+        return self.devices
+
+
+mod("maxcube")
+mod("maxcube.cube", MaxCube=FakeCube)
+mod("maxcube.device", MAX_DEVICE_MODE_AUTOMATIC=0, MAX_DEVICE_MODE_MANUAL=1,
+    MAX_DEVICE_MODE_VACATION=2, MAX_DEVICE_MODE_BOOST=3)
+
+sys.path.insert(0, PKG_ROOT)
+import custom_components.maxcube_evolution as integ  # noqa: E402
+from custom_components.maxcube_evolution.climate import CubeClimate  # noqa: E402
+from custom_components.maxcube_evolution.entity import CubeEntity  # noqa: E402
+
+
+class Hass:
+    async def async_add_executor_job(self, fn, *args):
+        return fn(*args)
+
+
+entry = types.SimpleNamespace(data={"host": "1.2.3.4", "port": 62910}, options={}, entry_id="E1")
+co = integ.CubeCoordinator(Hass(), entry)
+
+# 1. First update closes the connection opened by the constructor.
+co.data = co._sync_update()
+assert FakeCube.instances[0].connected is False, "constructor connection must be released"
+print("ok: connection released after first update")
+
+# 2. Setting a target without a cube raises a clean HA error, not AttributeError.
+co.cube = None
+try:
+    co._sync_set("KEQ0000001", 20.0, None)
+except HomeAssistantError as exc:
+    print("ok: no cube ->", exc)
+else:
+    raise AssertionError("expected HomeAssistantError")
+
+# 3. hvac_action and device_info survive cube=None.
+ent = CubeClimate(co, "KEQ0000001")
+assert ent.hvac_action is None
+info = ent.device_info
+assert info["via_device"] == ("maxcube_evolution", "E1"), info  # no registry id yet -> fallback
+print("ok: hvac_action/device_info with cube=None")
+
+# 4. A None return from set_temperature_mode is not treated as failure; connection released.
+co.cube = FakeCube("1.2.3.4", 62910)
+co._sync_set("KEQ0000001", 20.0, None)
+assert co.cube.connected is False
+print("ok: set_temperature_mode None accepted, connection released")
+
+
+# 5. Setup registers the Cube device before platforms, with matching identifier.
+class Entries:
+    async def async_forward_entry_setups(self, entry, platforms):
+        assert registry_calls, "Cube device must exist before platforms are set up"
+
+
+class Services:
+    def has_service(self, *a):
+        return True
+
+
+class SetupHass(Hass):
+    data = {}
+    config_entries = Entries()
+    services = Services()
+
+
+async def fake_first_refresh(self):
+    self.data = self._sync_update()
+
+
+integ.CubeCoordinator.async_config_entry_first_refresh = fake_first_refresh
+entry2 = types.SimpleNamespace(data={"host": "1.2.3.4", "port": 62910}, options={}, entry_id="E2",
+                               async_on_unload=lambda x: None, add_update_listener=lambda f: None)
+asyncio.run(integ.async_setup_entry(SetupHass(), entry2))
+assert registry_calls[-1]["identifiers"] == {("maxcube_evolution", "KEQ9999999")}, registry_calls
+co2 = SetupHass.data["maxcube_evolution"]["E2"]
+assert co2.cube_device_id == "KEQ9999999"
+assert co2.cube_registry_id == "DEVREG-CUBE"
+ent2 = CubeClimate(co2, "KEQ0000001")
+assert ent2.device_info["via_device_id"] == "DEVREG-CUBE", ent2.device_info
+print("ok: Cube device registered before platforms, id", co2.cube_device_id, "via_device_id used")
+# 6. Vacation service: registered on the climate platform, past end refused, future passed on
+import datetime as _dt
+climate_mod = sys.modules["custom_components.maxcube_evolution.climate"]
+co.data = co._sync_update()
+asyncio.run(climate_mod.async_setup_entry(types.SimpleNamespace(data={"maxcube_evolution": {"E1": co}}), entry, lambda ents: None))
+assert registered_services and registered_services[-1][0] == "set_vacation", registered_services
+vac = []
+async def fake_vacation(serial, temperature, until):
+    vac.append((serial, temperature, until))
+co.async_set_vacation = fake_vacation
+ent3 = CubeClimate(co, "KEQ0000001")
+try:
+    asyncio.run(ent3.async_set_vacation(_dt.datetime(2020, 1, 1, 12, 0), 12.0))
+except HomeAssistantError:
+    pass
+else:
+    raise AssertionError("past end must be refused")
+future = _dt.datetime.now() + _dt.timedelta(days=3)
+asyncio.run(ent3.async_set_vacation(future, 14.5))
+assert vac == [("KEQ0000001", 14.5, future)], vac
+print("ok: vacation service registered, past end refused, future passed on")
+print("ALL OK")

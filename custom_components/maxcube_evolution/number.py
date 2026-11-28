@@ -1,8 +1,9 @@
-"""Writable MAX! radiator thermostat parameters."""
+"""Writable MAX! radiator and wall thermostat parameters."""
 from dataclasses import replace
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.const import EntityCategory
 from .const import DOMAIN
+from homeassistant.helpers import entity_registry as er
 from .entity import CubeEntity
 
 # key, label, min, max, step, unit, command family
@@ -10,7 +11,6 @@ PARAMS = (
     ('max_valve_position','Maximale Ventilöffnung',0,100,1,'%', 'valve'),
     ('valve_offset','Ventil-Offset',0,100,1,'%', 'valve'),
     ('boost_valve_position','Boost-Ventilöffnung',0,100,5,'%', 'valve'),
-    ('boost_duration','Boost-Dauer',0,30,5,'min', 'valve'),
     ('comfort_temperature','Komforttemperatur',5,30,0.5,'°C', 'temperature'),
     ('eco_temperature','Eco-Temperatur',5,30,0.5,'°C', 'temperature'),
     ('max_temperature','Maximale Solltemperatur',5,30.5,0.5,'°C', 'temperature'),
@@ -20,10 +20,28 @@ PARAMS = (
     ('window_open_duration','Fenster-offen-Dauer',0,255,5,'min', 'temperature'),
 )
 
+# Wall thermostats only have the temperature settings (no window-open duration).
+WALL_KEYS = {
+    'comfort_temperature', 'eco_temperature', 'max_temperature', 'min_temperature',
+    'temperature_offset', 'window_open_temperature',
+}
+
 async def async_setup_entry(hass,entry,async_add_entities):
     co=hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([CubeNumber(co,serial,*param) for serial,dev in co.data.items()
-                        if dev.is_thermostat() for param in PARAMS])
+    entities=[]
+    for serial,dev in co.data.items():
+        if dev.is_thermostat():
+            entities += [CubeNumber(co,serial,*param) for param in PARAMS]
+        elif dev.is_wallthermostat():
+            entities += [CubeNumber(co,serial,*param) for param in PARAMS if param[0] in WALL_KEYS]
+    async_add_entities(entities)
+    # Up to 0.5.0 the boost duration was a number entity; it is a select now.
+    registry = er.async_get(hass)
+    if registry is not None:
+        for serial in co.data:
+            old = registry.async_get_entity_id('number', DOMAIN, f'{serial}_config_boost_duration')
+            if old:
+                registry.async_remove(old)
 
 class CubeNumber(CubeEntity, NumberEntity):
     _attr_entity_category=EntityCategory.CONFIG

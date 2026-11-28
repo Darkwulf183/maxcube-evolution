@@ -1,15 +1,18 @@
-### Neu: Funk-Diagnose
-- **Je Gerät** neue Diagnose-Entitäten aus den Statusdaten des Cubes: **Funkverbindung**, **Fehler gemeldet**, **Bediensperre**. Alle Statusbits (z. B. „Cube bekannt“, „initialisiert“) stehen als Attribute an der Funkverbindung.
-- **Am Cube** der Sensor **Geräte mit Funkproblem**: Anzahl und Namen der Geräte mit Verbindungsfehler oder verlorener Kopplung.
-- Taste **Konfiguration erneut senden** je Heizkörperthermostat: schickt die im Cube gespeicherte Konfiguration noch einmal an das Gerät, um ein nicht synchrones Thermostat wieder auf den Stand des Cubes zu bringen.
-- Taste **Aufwecken** je Thermostat
-- Beide Tasten werden bei einer Funkauslastung ab 80 % abgelehnt.
-- **Diagnose herunterladen** auf der Integrationsseite, IP-Adresse und Seriennummer unkenntlich gemacht
+### Neu
+- **Wandthermostate:** Komfort-, Eco-, Min-/Max-Temperatur, Offset und Fenster-offen-Temperatur einstellbar, dazu „Konfiguration laden“, „Konfiguration erneut senden“ und „Aufwecken“
+- **Anzeige am Wandthermostat:** Tasten „Anzeige: Isttemperatur“ und „Anzeige: Solltemperatur“
+- **Urlaubsmodus mit Enddatum:** neue Aktion `maxcube_evolution.set_vacation`
+- **Fehler zurücksetzen:** Taste am Cube, setzt den Fehlerzustand des Cubes zurück (kein Funkbefehl)
+- **Dunkle Icon-Varianten** für den Dark Mode (ab HA 2026.3)
 
-### Verbessert
-- Funkauslastung und freie Speicherplätze werden jetzt bei jeder Abfrage aktualisiert, ohne zusätzliche Verbindung zum Cube (vorher nur bei jeder fünften Abfrage über eine eigene Verbindung).
+### Korrekturen
+- **Boost-Dauer** ist jetzt eine Auswahl und erlaubt auch **60 Minuten** (vorher nur bis 30). Die bisherige Zahl-Entität wird automatisch entfernt.
+- **Neue IP-Adresse** des Cubes nach einem DHCP-Wechsel wird jetzt dauerhaft gespeichert, nicht nur bis zum nächsten Neustart.
+- Alle Funkbefehle aus der Oberfläche werden ab 80 % Funkauslastung abgelehnt (vorher nur die Diagnose-Tasten).
+- Fehlermeldungen sind jetzt verständlich auf Deutsch statt „Unbekannter Fehler“.
 
-Für die Statusdaten wird nichts zusätzlich gefunkt. Details stehen in der README unter „Funkprobleme finden und beheben“.
+### Entwicklung
+- Tests liegen jetzt im Repository (`tests/`) und laufen bei jedem Push auf GitHub.
 
 ### Installation
 HACS → ⋮ → Benutzerdefinierte Repositories → `https://github.com/Darkwulf183/maxcube-evolution` (Typ: Integration). Danach Home Assistant neu starten.

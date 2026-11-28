@@ -28,13 +28,31 @@ class ThermostatConfig:
     decalc_hour: int
     max_valve_position: int  # percent
     valve_offset: int  # percent
+    # "radiator" (types 1, 2) or "wall" (type 3). Wall thermostats have no
+    # window-open duration, boost, decalcification or valve settings; those
+    # fields are 0 for them.
+    kind: str = "radiator"
+
+    @property
+    def is_wall(self) -> bool:
+        return self.kind == "wall"
+
+
+# Offsets in the decoded C response of a wall thermostat (Kazakov's
+# Get_Wall_Thermostat_Data): four temperatures at 18..21, then the weekly
+# schedule (7 days x 13 points x 2 bytes), then temperature offset and
+# window-open temperature.
+_WALL_OFFSET_POS = 18 + 4 + 7 * 13 * 2
+_WALL_WINDOW_POS = _WALL_OFFSET_POS + 1
 
 
 def decode_c_line(line: str, expected_address: int) -> ThermostatConfig | None:
-    """Decode complete C-response for a radiator thermostat (including schedule).
+    """Decode a complete C response of a radiator or wall thermostat.
 
-    C:HEX_RF_ADDRESS,base64(1 byte length, 3 byte address, 1 type,
+    Radiator: C:HEX_RF_ADDRESS,base64(1 byte length, 3 byte address, 1 type,
     1 room, 2 reserved, 10 serial, 7 thermostat bytes, 4 valve bytes, schedule).
+    Wall thermostat: 4 temperature bytes, schedule, offset, window-open temperature.
+    Other device types return None.
     """
     if not line.startswith('C:') or ',' not in line:
         return None
@@ -46,6 +64,19 @@ def decode_c_line(line: str, expected_address: int) -> ThermostatConfig | None:
         raise ValueError('Incomplete or malformed MAX! C response')
     if int.from_bytes(raw[1:4], 'big') != expected_address:
         raise ValueError('RF address mismatch in C response')
+    if raw[4] == 3:
+        if len(raw) <= _WALL_WINDOW_POS:
+            raise ValueError('Incomplete MAX! C response for wall thermostat')
+        return ThermostatConfig(
+            address=expected_address, room_id=raw[5],
+            comfort_temperature=raw[18]/2, eco_temperature=raw[19]/2,
+            max_temperature=raw[20]/2, min_temperature=raw[21]/2,
+            temperature_offset=raw[_WALL_OFFSET_POS]/2-3.5,
+            window_open_temperature=raw[_WALL_WINDOW_POS]/2,
+            window_open_duration=0, boost_duration=0, boost_valve_position=0,
+            decalc_day=0, decalc_hour=0, max_valve_position=0, valve_offset=0,
+            kind="wall",
+        )
     if raw[4] not in (1, 2):
         return None
     room_id = raw[5]
@@ -80,6 +111,10 @@ def encode_config(config: ThermostatConfig, family: str) -> bytes:
         raise ValueError('Invalid device address or room')
     common = bytes.fromhex('000412000000' if family == 'valve' else '000011000000')
     prefix = common + config.address.to_bytes(3,'big') + bytes([config.room_id])
+    if family == 'valve' and config.is_wall:
+        raise ValueError('Wall thermostats have no valve settings')
+    if config.is_wall and config.window_open_duration:
+        raise ValueError('Wall thermostats have no window-open duration')
     if family == 'valve':
         if config.boost_duration not in (0,5,10,15,20,25,30,60):
             raise ValueError('Unsupported boost duration')
@@ -161,6 +196,57 @@ def send_config(host: str, port: int, config: ThermostatConfig, family: str) -> 
     # S: is status, not a positive confirmation of changed device settings.
     status = next((decoded for line in reversed(lines) if (decoded := decode_status_line(line)) is not None), None)
     return status
+
+
+def _check_target(address: int, room_id: int) -> None:
+    if not 0 <= address <= 0xFFFFFF or not 0 <= room_id <= 255:
+        raise ValueError("Invalid RF address or room ID")
+
+
+def _s_command(packet: bytes) -> bytes:
+    return b"s:" + base64.b64encode(packet) + b"\r\n"
+
+
+def send_telegram(host: str, port: int, telegram: bytes) -> tuple[int, bool, int] | None:
+    """Send one command; return the Cube's S: status if it sent one.
+
+    A missing S: line or a positive status is transport success, not proof that
+    the device received the radio command.
+    """
+    lines = exchange(host, port, telegram)
+    return next((decoded for line in reversed(lines) if (decoded := decode_status_line(line)) is not None), None)
+
+
+def encode_display(address: int, room_id: int, show_actual: bool) -> bytes:
+    """Wall thermostat display: actual or set temperature (Kazakov's
+    Set_Thermostat_Display, command 0x82)."""
+    _check_target(address, room_id)
+    packet = bytes.fromhex("000482000000") + address.to_bytes(3, "big") + bytes((room_id, 4 if show_actual else 0))
+    return _s_command(packet)
+
+
+def encode_vacation(address: int, room_id: int, temperature: float, until) -> bytes:
+    """Vacation mode with end time (Kazakov's Set_Thermostat_Temperature with
+    Up_Until). ``until`` is the Cube's local time and is rounded down to 30 minutes.
+    """
+    _check_target(address, room_id)
+    temp = _half(temperature)
+    if not 0 <= temp <= 0x3F:
+        raise ValueError("Vacation temperature must be between 0 and 31.5 °C")
+    if not 2000 <= until.year <= 2127:
+        raise ValueError("Vacation end year out of range")
+    half_hours = (until.hour * 60 + until.minute) // 30
+    date = bytes((
+        (until.month // 2) * 32 + until.day,
+        (until.month % 2) * 128 + until.year - 2000,
+        half_hours,
+    ))
+    packet = (bytes.fromhex("000440000000") + address.to_bytes(3, "big")
+              + bytes((room_id, 0x80 + temp)) + date)
+    return _s_command(packet)
+
+
+RESET_ERROR = b"r:\r\n"
 
 
 def encode_boost(address: int, room_id: int) -> bytes:

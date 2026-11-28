@@ -4,7 +4,10 @@ import asyncio
 from .discovery import discover, reboot
 import logging
 from dataclasses import replace
-from .protocol import fetch_config, send_config, send_boost, send_wakeup
+from .protocol import (
+    RESET_ERROR, encode_display, encode_vacation, fetch_config, send_boost,
+    send_config, send_telegram, send_wakeup,
+)
 from .cube import EvolutionCube
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -24,6 +27,9 @@ class CubeCoordinator(DataUpdateCoordinator):
         self.cube = None
         self.host = entry.data[CONF_HOST]
         self.parameter_cache = {}
+        # Options this coordinator was started with; only a change of these
+        # reloads the entry (not e.g. a new host remembered after discovery).
+        self.loaded_options = dict(entry.options)
         self._io_lock = asyncio.Lock()
         self.duty_cycle = None
         self.free_memory_slots = None
@@ -81,7 +87,13 @@ class CubeCoordinator(DataUpdateCoordinator):
                         match = next((d for d in devices if d.serial == serial), None)
                         if match and match.host != self.host:
                             self.host = match.host
-                            return await self.hass.async_add_executor_job(self._sync_update)
+                            result = await self.hass.async_add_executor_job(self._sync_update)
+                            # Remember the new address beyond the next restart.
+                            _LOGGER.info("MAX! Cube %s found at new address %s", serial, match.host)
+                            self.hass.config_entries.async_update_entry(
+                                self.entry, data={**self.entry.data, CONF_HOST: match.host}
+                            )
+                            return result
                     except OSError:
                         pass
                 raise
@@ -126,7 +138,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         dev = self.data[serial]
         address = getattr(dev, "rf_address", None)
         if address is None:
-            raise RuntimeError("Device has no RF address")
+            raise HomeAssistantError("Gerät hat keine Funkadresse")
         return int(address.replace(":", ""), 16) if isinstance(address, str) else int(address)
 
     async def async_load_parameters(self, serial):
@@ -168,7 +180,10 @@ class CubeCoordinator(DataUpdateCoordinator):
         """Read before write to preserve fields; read once after to verify."""
         address = self._rf_address(serial)
         if serial not in self.parameter_cache:
-            raise RuntimeError("Load thermostat configuration before editing")
+            raise HomeAssistantError("Bitte zuerst „Konfiguration laden“ drücken")
+        if self.parameter_cache[serial].is_wall and family != "temperature":
+            raise HomeAssistantError("Wandthermostate haben keine Ventil-Einstellungen")
+        self._ensure_radio_budget()
         if key == 'boost_duration' and value not in (0, 5, 10, 15, 20, 25, 30, 60):
             raise ValueError('Unsupported boost duration')
         converted = int(value) if key in (
@@ -181,19 +196,19 @@ class CubeCoordinator(DataUpdateCoordinator):
             status = await self.hass.async_add_executor_job(send_config, host, port, updated, family)
             self._apply_command_status(status)
             if status is not None and status[1]:
-                raise RuntimeError("Cube reported a command error")
+                raise HomeAssistantError("Cube meldet einen Fehler beim Schreiben. Funkverbindung und Funkauslastung prüfen.")
             try:
                 verified = await self.hass.async_add_executor_job(fetch_config, host, port, address)
             except (OSError, ValueError, RuntimeError) as exc:
                 self.parameter_cache.pop(serial, None)
                 self.async_update_listeners()
-                raise RuntimeError("Configuration written, but readback failed; acceptance unverified") from exc
+                raise HomeAssistantError("Gesendet, aber die Kontrolle durch erneutes Lesen ist fehlgeschlagen") from exc
             self.parameter_cache[serial] = verified
         self.async_update_listeners()
         actual = getattr(verified, key)
         if abs(float(actual) - float(converted)) > 0.01:
-            raise RuntimeError(
-                f"Cube readback differs for {key}: requested {converted}, returned {actual}"
+            raise HomeAssistantError(
+                f"Cube meldet für {key} einen anderen Wert: gewünscht {converted}, gelesen {actual}"
             )
 
     async def async_boost(self, serial):
@@ -202,16 +217,17 @@ class CubeCoordinator(DataUpdateCoordinator):
         address = getattr(dev, "rf_address", None)
         room_id = getattr(dev, "room_id", None)
         if address is None or room_id is None:
-            raise RuntimeError("Thermostat RF address or room ID unavailable")
+            raise HomeAssistantError("Funkadresse oder Raum des Thermostats unbekannt")
         if isinstance(address, str):
             address = int(address.replace(":", ""), 16)
+        self._ensure_radio_budget()
         async with self._io_lock:
             status = await self.hass.async_add_executor_job(
                 send_boost, self.host, self.entry.data[CONF_PORT], int(address), int(room_id)
             )
             self._apply_command_status(status)
             if status is not None and status[1]:
-                raise RuntimeError("Cube reported a command error")
+                raise HomeAssistantError("Cube meldet einen Fehler beim Boost. Funkverbindung und Funkauslastung prüfen.")
         await self.async_request_refresh()
 
     async def async_resend_config(self, serial):
@@ -223,8 +239,8 @@ class CubeCoordinator(DataUpdateCoordinator):
         radio commands).
         """
         device = (self.data or {}).get(serial)
-        if device is None or not device.is_thermostat():
-            raise HomeAssistantError("Nur für Heizkörperthermostate möglich")
+        if device is None or not (device.is_thermostat() or device.is_wallthermostat()):
+            raise HomeAssistantError("Nur für Heizkörper- und Wandthermostate möglich")
         address = self._rf_address(serial)
         self._ensure_radio_budget()
         host, port = self.host, self.entry.data[CONF_PORT]
@@ -233,7 +249,8 @@ class CubeCoordinator(DataUpdateCoordinator):
                 config = await self.hass.async_add_executor_job(fetch_config, host, port, address)
             except (OSError, ValueError, RuntimeError) as exc:
                 raise HomeAssistantError(f"Konfiguration konnte nicht vom Cube gelesen werden: {exc}") from exc
-            for family in ("temperature", "valve"):
+            families = ("temperature",) if config.is_wall else ("temperature", "valve")
+            for family in families:
                 try:
                     status = await self.hass.async_add_executor_job(send_config, host, port, config, family)
                 except (OSError, ValueError) as exc:
@@ -262,6 +279,59 @@ class CubeCoordinator(DataUpdateCoordinator):
             self._apply_command_status(status)
             if status is not None and status[1]:
                 raise HomeAssistantError("Cube meldet einen Fehler beim Aufwecken")
+        await self.async_request_refresh()
+
+    async def _async_send(self, telegram, what):
+        """Send one radio telegram with duty check and S: status handling."""
+        self._ensure_radio_budget()
+        async with self._io_lock:
+            try:
+                status = await self.hass.async_add_executor_job(
+                    send_telegram, self.host, self.entry.data[CONF_PORT], telegram
+                )
+            except (OSError, ValueError) as exc:
+                raise HomeAssistantError(f"{what} fehlgeschlagen: {exc}") from exc
+            self._apply_command_status(status)
+            if status is not None and status[1]:
+                raise HomeAssistantError(f"Cube meldet einen Fehler: {what}")
+        await self.async_request_refresh()
+
+    def _target(self, serial, allowed):
+        device = (self.data or {}).get(serial)
+        if device is None or not allowed(device):
+            raise HomeAssistantError("Für dieses Gerät nicht möglich")
+        if getattr(device, "room_id", None) is None:
+            raise HomeAssistantError("Raum des Geräts unbekannt")
+        return self._rf_address(serial), int(device.room_id)
+
+    async def async_set_display(self, serial, show_actual):
+        """Wall thermostat display: actual temperature or set temperature."""
+        address, room = self._target(serial, lambda d: d.is_wallthermostat())
+        await self._async_send(encode_display(address, room, show_actual), "Anzeige umschalten")
+
+    async def async_set_vacation(self, serial, temperature, until):
+        """Vacation mode with end time (Cube local time)."""
+        address, room = self._target(serial, lambda d: d.is_thermostat() or d.is_wallthermostat())
+        try:
+            telegram = encode_vacation(address, room, temperature, until)
+        except ValueError as exc:
+            raise HomeAssistantError(str(exc)) from exc
+        await self._async_send(telegram, "Urlaubsmodus setzen")
+
+    async def async_reset_error(self):
+        """Reset the Cube's error state (r:, no radio command)."""
+        async with self._io_lock:
+            try:
+                status = await self.hass.async_add_executor_job(
+                    send_telegram, self.host, self.entry.data[CONF_PORT], RESET_ERROR
+                )
+            except OSError as exc:
+                raise HomeAssistantError(f"Fehler zurücksetzen fehlgeschlagen: {exc}") from exc
+        if status is not None:
+            self._apply_command_status(status)
+        else:
+            self.command_error = None
+            self.async_update_listeners()
         await self.async_request_refresh()
 
     async def async_migrate_core(self):
@@ -318,6 +388,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 async def _options_updated(hass, entry):
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if coordinator is not None and dict(entry.options) == coordinator.loaded_options:
+        return  # only data changed (e.g. new host after discovery), no reload needed
     await hass.config_entries.async_reload(entry.entry_id)
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

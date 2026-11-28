@@ -6,14 +6,14 @@ from .entity import CubeEntity, CubeHubEntity
 
 async def async_setup_entry(hass, entry, async_add_entities):
     co = hass.data[DOMAIN][entry.entry_id]
-    entities = [MigrateCoreButton(co)]
+    entities = [MigrateCoreButton(co), ResetErrorButton(co)]
     for serial, dev in co.data.items():
         if getattr(dev, "rf_address", None) is None:
             continue
-        if dev.is_thermostat():
-            entities += [LoadConfigButton(co, serial), ResendConfigButton(co, serial)]
         if dev.is_thermostat() or dev.is_wallthermostat():
-            entities.append(WakeUpButton(co, serial))
+            entities += [LoadConfigButton(co, serial), ResendConfigButton(co, serial), WakeUpButton(co, serial)]
+        if dev.is_wallthermostat():
+            entities += [DisplayButton(co, serial, True), DisplayButton(co, serial, False)]
     async_add_entities(entities)
 
 class LoadConfigButton(CubeEntity, ButtonEntity):
@@ -32,7 +32,8 @@ class LoadConfigButton(CubeEntity, ButtonEntity):
 class ResendConfigButton(CubeEntity, ButtonEntity):
     """Send the configuration stored in the Cube to the thermostat again.
 
-    Two radio commands. Meant for a thermostat that is out of sync with the Cube.
+    Two radio commands for radiator thermostats, one for wall thermostats.
+    Meant for a thermostat that is out of sync with the Cube.
     """
 
     _attr_entity_category = EntityCategory.CONFIG
@@ -60,6 +61,42 @@ class WakeUpButton(CubeEntity, ButtonEntity):
 
     async def async_press(self):
         await self.coordinator.async_wakeup(self.serial)
+
+
+class DisplayButton(CubeEntity, ButtonEntity):
+    """Wall thermostat display: show actual or set temperature (one radio command).
+
+    The Cube does not report the current display setting, so this is a pair of
+    buttons instead of a switch.
+    """
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator, serial, show_actual):
+        super().__init__(coordinator, serial)
+        self.show_actual = show_actual
+        key = "actual" if show_actual else "setpoint"
+        self._attr_unique_id = f"{serial}_display_{key}"
+        self._attr_name = "Anzeige: Isttemperatur" if show_actual else "Anzeige: Solltemperatur"
+        self._attr_icon = "mdi:thermometer" if show_actual else "mdi:thermometer-check"
+
+    async def async_press(self):
+        await self.coordinator.async_set_display(self.serial, self.show_actual)
+
+
+class ResetErrorButton(CubeHubEntity, ButtonEntity):
+    """Reset the Cube's error state (r:, no radio command)."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_name = "Fehler zurücksetzen"
+    _attr_icon = "mdi:alert-remove-outline"
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.cube_device_id}_reset_error"
+
+    async def async_press(self):
+        await self.coordinator.async_reset_error()
 
 
 class MigrateCoreButton(CubeHubEntity, ButtonEntity):
