@@ -185,10 +185,30 @@ class Hass:
 entry = types.SimpleNamespace(data={"host": "1.2.3.4", "port": 62910}, options={}, entry_id="E1")
 co = integ.CubeCoordinator(Hass(), entry)
 
-# 1. First update closes the connection opened by the constructor.
+# 1. The connection stays open between polls (like core and the MAX! software),
+#    is renewed for a fresh greeting now and then and freed for own commands.
 co.data = co._sync_update()
-assert FakeCube.instances[0].connected is False, "constructor connection must be released"
-print("ok: connection released after first update")
+cube0 = FakeCube.instances[0]
+assert cube0.connected is True and cube0.use_persistent_connection is True
+co._sync_update()
+assert cube0.connected is True, "poll over the open connection"
+disconnects = []
+cube0.disconnect = lambda: disconnects.append(1)
+co._greeting_at -= integ.GREETING_REFRESH_SECONDS + 1
+co._sync_update()
+assert disconnects == [1], "reconnect for a fresh H: line after the refresh time"
+co._sync_update()
+assert disconnects == [1], "no reconnect before the refresh time"
+
+
+async def _command():
+    async with co._cube_io():
+        pass
+
+asyncio.run(_command())
+assert disconnects == [1, 1], "open connection freed before an own command"
+del cube0.disconnect
+print("ok: persistent connection, greeting refresh, freed for commands")
 
 # 2. Setting a target without a cube raises a clean HA error, not AttributeError.
 co.cube = None
@@ -438,4 +458,12 @@ except HomeAssistantError as exc:
     assert "bereits" in str(exc)
 assert len(runs) == 2
 print("ok: core takeover only once")
+print("ALL OK")
+
+
+# Cube clock between greetings: last H: time plus the time passed since then.
+_t0 = _dt.datetime(2026, 11, 28, 22, 0)
+co_w.cube = types.SimpleNamespace(cube_time=_t0, cube_time_received=_time.monotonic() - 300)
+assert abs((co_w.cube_time - _t0).total_seconds() - 300) < 5, co_w.cube_time
+print("ok: cube clock extrapolated between greetings")
 print("ALL OK")

@@ -37,7 +37,7 @@ Das Funkprotokoll für Parameter und Boost stammt aus [MAX! Home Automation](htt
 - Home Assistant **2024.12** oder neuer
 - Ab **2026.3** wird das Integrations-Icon lokal angezeigt (Ordner `brand/`)
 - Ein MAX! Cube im selben Netzwerk, TCP-Port **62910** und UDP-Port **23272** (Suche) erreichbar
-- Der Cube erlaubt nur wenige gleichzeitige Verbindungen. Die MAX!-Software, MAX! Home Automation oder die Core-Integration `maxcube` sollten nicht gleichzeitig laufen.
+- Der Cube erlaubt nur wenige gleichzeitige Verbindungen. Evolution hält die Verbindung dauerhaft offen (wie die Core-Integration und die MAX!-Software). MAX! Home Automation oder die Core-Integration `maxcube` sollten nicht gleichzeitig laufen; die MAX!-Software nur über den **Wartungsmodus**.
 
 ## Installation
 
@@ -62,7 +62,7 @@ Das Funkprotokoll für Parameter und Boost stammt aus [MAX! Home Automation](htt
    [![Integration hinzufügen](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=maxcube_evolution)
 
 2. Den gefundenen Cube auswählen oder **IP-Adresse manuell eingeben** (Port Standard: `62910`)
-3. Optional unter **Konfigurieren**: Abfrageintervall in Sekunden (30–600, Standard 60)
+3. Optional unter **Konfigurieren**: Abfrageintervall in Sekunden (30–600, Standard 60). Die Verbindung bleibt dazwischen offen; abgefragt wird in diesem Intervall.
 
 ### Thermostat-Parameter ändern
 
@@ -127,7 +127,7 @@ Was die Zustände bedeuten:
 2. Am Gerät **Aufwecken** drücken (ein Funkbefehl).
 3. **Konfiguration erneut senden** drücken. Die Integration liest die im Cube gespeicherte Konfiguration und schickt sie noch einmal an das Thermostat, wie „An Gerät senden“ in der MAX!-Software. Das sind zwei Funkbefehle beim Heizkörperthermostat, einer beim Wandthermostat.
 4. Bleibt der Fehler: Batterien tauschen, Funkweg prüfen.
-5. Hilft das nicht, das Gerät löschen und neu anlernen, zum Beispiel mit MAX! Home Automation oder der MAX!-Software. Bei Verknüpfungsfehlern im Raum mit Wandthermostat am besten alle Geräte des Raums. **Evolution vorher deaktivieren**, sonst kämpfen beide Programme um die Verbindung zum Cube.
+5. Hilft das nicht, das Gerät löschen und neu anlernen, mit der MAX!-Software über den **Wartungsmodus** (siehe unten). Bei Verknüpfungsfehlern im Raum mit Wandthermostat am besten alle Geräte des Raums. Andere Programme wie MAX! Home Automation nur mit **deaktiviertem Evolution** benutzen, sonst kämpfen beide um die Verbindung zum Cube.
 
 Alle Funkbefehle aus der Oberfläche werden abgelehnt, solange die Funkauslastung bei 80 % oder höher liegt. Meldet der Cube bei **Befehlsfehler** dauerhaft „Fehler“, setzt die Taste **Fehler zurücksetzen** am Cube den Fehlerzustand zurück.
 
@@ -157,13 +157,13 @@ Der Schalter ist nach der Installation aus. Ein Cube, der ganz ohne Strom ist od
 
 ## Wartungsmodus: MAX!-Software neben Home Assistant
 
-Der Cube nimmt kaum mehr als eine Verbindung gleichzeitig an. Bisher musste Evolution deshalb deaktiviert werden, um mit der MAX!-Software Geräte anzulernen oder Räume zu ändern. Mit dem Schalter **Wartungsmodus** am Cube-Gerät übernimmt Home Assistant die Vermittlung:
+Der Cube nimmt kaum mehr als eine Verbindung gleichzeitig an, und Evolution hält seine Verbindung dauerhaft offen. Bisher musste Evolution deshalb deaktiviert werden, um mit der MAX!-Software Geräte anzulernen oder Räume zu ändern. Mit dem Schalter **Wartungsmodus** am Cube-Gerät übernimmt Home Assistant die Vermittlung:
 
 1. **Wartungsmodus** einschalten.
 2. MAX!-Software starten. Sie findet zwei Cubes: den echten und einen, dessen Seriennummer mit **HA** beginnt und der die Adresse von Home Assistant hat. **Diesen auswählen.**
 3. Home Assistant reicht alles unverändert an den Cube durch. Was die Software vom Cube bekommt, liest Evolution mit; die Entitäten bleiben aktuell.
 4. Solange die Software verbunden ist, sendet Evolution selbst nichts an den Cube; Befehle aus Home Assistant werden mit einem Hinweis abgelehnt.
-5. Software schließen, **Wartungsmodus** ausschalten.
+5. Software **komplett** schließen (auch in der Taskleiste), dann **Wartungsmodus** ausschalten. Bleibt die Software offen, verbindet sie sich später direkt mit dem echten Cube und blockiert ihn.
 
 Am Cube wird nichts verändert. Nach einem Neustart von Home Assistant ist der Wartungsmodus aus. Benutzt werden TCP-Port 62910 und UDP-Port 23272 auf Home Assistant.
 
@@ -192,7 +192,7 @@ Danach heißen die Entitäten wieder wie vorher, z. B. `climate.bad_thermostat`.
 
 ## Funkauslastung (Duty Cycle)
 
-Der Cube darf nur begrenzt funken. Erreicht die Funkauslastung **100 %**, sendet er etwa eine Stunde lang nichts mehr. Die Integration fragt den Cube nur über das Netzwerk ab und sendet Funkbefehle nur, wenn du etwas änderst oder eine Taste drückst. Funkauslastung und freie Speicherplätze werden bei jeder Abfrage aktualisiert. Den Sensor **Funkauslastung** im Blick behalten, besonders beim Ändern vieler Parameter.
+Der Cube darf nur begrenzt funken. Erreicht die Funkauslastung **100 %**, sendet er etwa eine Stunde lang nichts mehr. Die Integration fragt den Cube nur über das Netzwerk ab und sendet Funkbefehle nur, wenn du etwas änderst oder eine Taste drückst. Funkauslastung, freie Speicherplätze und die Uhrzeit des Cubes kommen beim Verbindungsaufbau (Evolution verbindet sich dafür alle 10 Minuten neu) und nach jedem Befehl. Den Sensor **Funkauslastung** im Blick behalten, besonders beim Ändern vieler Parameter.
 
 ## Fehlerbehebung
 

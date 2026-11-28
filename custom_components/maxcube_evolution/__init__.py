@@ -23,6 +23,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .const import (
     AUTO_REBOOT_DEFAULT_MINUTES, CLOCK_TOLERANCE_MINUTES, DEFAULT_INTERVAL, DOMAIN,
+    GREETING_REFRESH_SECONDS,
     PLATFORMS, RADIO_DUTY_LIMIT,
 )
 from .migration import async_migrate_core_entities, format_result
@@ -39,6 +40,8 @@ class CubeCoordinator(DataUpdateCoordinator):
         # reloads the entry (not e.g. a new host remembered after discovery).
         self.loaded_options = dict(entry.options)
         self._io_lock = asyncio.Lock()
+        # Time of the last full greeting (H/M/C/L) over a fresh connection.
+        self._greeting_at = 0.0
         self.duty_cycle = None
         self.free_memory_slots = None
         self.command_error = None
@@ -145,6 +148,11 @@ class CubeCoordinator(DataUpdateCoordinator):
         self._ensure_no_relay()
         async with self._io_lock:
             self._ensure_no_relay()
+            # Commands use their own short connections (c:, s:, z:, v:, r:);
+            # the Cube accepts hardly a second one, so free the open one first.
+            # The next poll reconnects and reads the full greeting.
+            await self.hass.async_add_executor_job(self._release_connection)
+            self._greeting_at = time.monotonic()
             yield
 
     def _ensure_no_relay(self):
@@ -215,8 +223,8 @@ class CubeCoordinator(DataUpdateCoordinator):
             self.async_set_updated_data(data)
 
     def _release_connection(self):
-        """Close the maxcube-api TCP connection so other short-lived connections
-        (c:/s:/z: telegrams) are not blocked by an idle socket."""
+        """Close the open maxcube-api TCP connection, e.g. before own short-lived
+        connections (c:/s:/z: telegrams) or a relayed session."""
         if self.cube is None:
             return
         try:
@@ -226,16 +234,22 @@ class CubeCoordinator(DataUpdateCoordinator):
 
     def _sync_update(self):
         try:
+            now = time.monotonic()
             if self.cube is None:
-                # The constructor already performs the first update over a
-                # persistent connection, so the flag must be set afterwards
-                # and the connection closed explicitly.
+                # The constructor connects and reads the full H/M/C/L greeting;
+                # the connection then stays open like in the core integration
+                # and the original MAX! software.
                 self.cube = EvolutionCube(self.host, self.entry.data[CONF_PORT])
-                self.cube.use_persistent_connection = False
+                self.cube.use_persistent_connection = True
+                self._greeting_at = now
             else:
+                if now - self._greeting_at >= GREETING_REFRESH_SECONDS:
+                    # Over an open connection only L: answers come; reconnect
+                    # now and then for the H: line (duty cycle, clock, slots).
+                    self._release_connection()
+                    self._greeting_at = now
                 self.cube.update()
-            self._release_connection()
-            # Duty cycle and free slots come with the H: line of every update.
+            # Duty cycle and free slots come with the H: line of the greeting.
             if getattr(self.cube, "duty_cycle", None) is not None:
                 self.duty_cycle = self.cube.duty_cycle
                 self.free_memory_slots = self.cube.free_memory_slots
@@ -332,7 +346,12 @@ class CubeCoordinator(DataUpdateCoordinator):
 
     @property
     def cube_time(self):
-        return getattr(self.cube, "cube_time", None)
+        """Cube clock now: the last H: time plus the time passed since then."""
+        value = getattr(self.cube, "cube_time", None)
+        received = getattr(self.cube, "cube_time_received", None)
+        if value is None or received is None:
+            return value
+        return value + timedelta(seconds=time.monotonic() - received)
 
     @property
     def clock_offset_minutes(self):

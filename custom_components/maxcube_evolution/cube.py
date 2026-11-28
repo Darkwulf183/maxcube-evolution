@@ -1,12 +1,14 @@
 """maxcube-api MaxCube that also keeps the Cube's diagnostic data.
 
-maxcube-api reconnects on every update (non-persistent mode), and the Cube then
-sends its H: and L: lines anyway. maxcube-api only takes battery, mode and
+The Cube sends its H: line when a connection is opened and L: lines on every
+update (Evolution keeps the connection open and reconnects now and then for a
+fresh H: line). maxcube-api only takes battery, mode and
 temperatures from them; this subclass additionally keeps the per-device status
 bits (link error, error, initialized, ...) and the Cube's duty cycle and free
 memory slots. No extra connection and no radio traffic.
 """
 import logging
+import time
 
 from maxcube.cube import MaxCube
 
@@ -22,6 +24,7 @@ class EvolutionCube(MaxCube):
         self.duty_cycle = None
         self.free_memory_slots = None
         self.cube_time = None  # Cube local time from the last H: line (naive)
+        self.cube_time_received = None  # time.monotonic() when it arrived
         # Devices the Cube reports in L: but does not list in its M: data
         # (MAX! Home Automation calls them orphaned / faulty).
         self.unknown_addresses = []
@@ -38,6 +41,7 @@ class EvolutionCube(MaxCube):
             self.duty_cycle, self.free_memory_slots = values
         try:
             self.cube_time = parse_h_clock(message)
+            self.cube_time_received = time.monotonic()
         except Exception:
             _LOGGER.debug("Could not read clock from H: %s", message, exc_info=True)
 
