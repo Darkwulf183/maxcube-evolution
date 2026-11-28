@@ -298,9 +298,13 @@ class CubeCoordinator(DataUpdateCoordinator):
         if isinstance(address, str):
             address = int(address.replace(":", ""), 16)
         self._ensure_radio_budget()
+        # Thermostats ignore a boost telegram without a setpoint, so send the current one.
+        temperature = getattr(dev, "target_temperature", None)
+        if temperature is None or not 0 < float(temperature) <= 31.5:
+            temperature = getattr(dev, "comfort_temperature", None) or 21.0
         async with self._io_lock:
             status = await self.hass.async_add_executor_job(
-                send_boost, self.host, self.entry.data[CONF_PORT], int(address), int(room_id)
+                send_boost, self.host, self.entry.data[CONF_PORT], int(address), int(room_id), float(temperature)
             )
             self._apply_command_status(status)
             if status is not None and status[1]:

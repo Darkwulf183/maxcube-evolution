@@ -263,3 +263,13 @@ asyncio.run(ent3.async_set_vacation(future, 14.5))
 assert vac == [("KEQ0000001", 14.5, future)], vac
 print("ok: vacation service registered, past end refused, future passed on")
 print("ALL OK")
+
+
+# Boost carries the current setpoint like maxcube-api; 0 °C is ignored by thermostats.
+import base64 as _b64  # noqa: E402
+from custom_components.maxcube_evolution.protocol import encode_boost  # noqa: E402
+
+_packet = _b64.b64decode(encode_boost(0x123456, 3, 18.5)[2:-2])
+assert _packet.hex() == "000440000000123456" + "03" + "e5", _packet.hex()
+assert _b64.b64decode(encode_boost(0x123456, 3, 21.0)[2:-2])[-1] == 0xC0 | 42
+print("ok: boost telegram carries the setpoint")

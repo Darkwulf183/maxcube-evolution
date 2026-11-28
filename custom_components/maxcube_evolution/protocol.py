@@ -6,9 +6,12 @@ complete C response for the exact device was received in the current session.
 """
 from __future__ import annotations
 import base64
+import logging
 from dataclasses import dataclass, replace
 import socket
 import time
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -162,6 +165,7 @@ def exchange(host: str, port: int, request: bytes, address: int | None = None) -
                 if len(buffer)>262144: raise ValueError('Cube response too large')
             except socket.timeout:
                 break
+        _LOGGER.debug("Sende an Cube: %s", request.strip().decode("ascii", "replace"))
         sock.sendall(request)
         buffer=b''
         deadline=time.monotonic()+4.0
@@ -175,6 +179,8 @@ def exchange(host: str, port: int, request: bytes, address: int | None = None) -
                     raw,buffer=buffer.split(b'\n',1)
                     line=raw.decode('ascii',errors='replace').strip()
                     lines.append(line)
+                    if line.startswith('S:'):
+                        _LOGGER.debug("Antwort vom Cube: %s", line)
                     if address is not None and line.startswith(f'C:{address:06x},'):
                         return lines
             except socket.timeout:
@@ -249,20 +255,24 @@ def encode_vacation(address: int, room_id: int, temperature: float, until) -> by
 RESET_ERROR = b"r:\r\n"
 
 
-def encode_boost(address: int, room_id: int) -> bytes:
-    """Boost command from Kazakov's Ada Set_Thermostat_Boost_Unchecked.
+def encode_boost(address: int, room_id: int, temperature: float | None = None) -> bytes:
+    """Boost telegram (0x40, mode bits 11).
 
-    Unlike temperature/mode updates, BOOST has no temperature byte.
+    Like maxcube-api and the eQ-3 software, the temperature bits carry the
+    current setpoint. Thermostats ignore a boost with 0 °C in those bits.
     """
     if not 0 <= address <= 0xFFFFFF or not 0 <= room_id <= 255:
         raise ValueError("Invalid RF address or room ID")
-    packet = bytes.fromhex("000440000000") + address.to_bytes(3, "big") + bytes((room_id, 0xC0))
+    half_degrees = 0 if temperature is None else int(round(float(temperature) * 2))
+    if not 0 <= half_degrees <= 0x3F:
+        raise ValueError("Invalid temperature")
+    packet = bytes.fromhex("000440000000") + address.to_bytes(3, "big") + bytes((room_id, 0xC0 | half_degrees))
     return b"s:" + base64.b64encode(packet) + b"\r\n"
 
 
-def send_boost(host: str, port: int, address: int, room_id: int) -> tuple[int, bool, int] | None:
+def send_boost(host: str, port: int, address: int, room_id: int, temperature: float | None = None) -> tuple[int, bool, int] | None:
     """Send BOOST; transport success is not RF delivery confirmation."""
-    lines = exchange(host, port, encode_boost(address, room_id))
+    lines = exchange(host, port, encode_boost(address, room_id, temperature))
     return next((decoded for line in reversed(lines) if (decoded := decode_status_line(line)) is not None), None)
 
 
