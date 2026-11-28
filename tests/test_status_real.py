@@ -139,4 +139,18 @@ for bad in ((40.0, _dt.datetime(2027, 1, 1)), (12.3, _dt.datetime(2027, 1, 1))):
         raise AssertionError(bad)
 assert proto.RESET_ERROR == b"r:\r\n"
 print("ok: display, vacation and reset telegrams")
+# --- 9: Cube clock and set-time telegram, checked against the zone a real Cube stores ---
+cube_c = [m for m in INIT_RESPONSE_1 if m.cmd == "C" and m.arg.lower().startswith("0b6475")][0]
+stored_zone = base64.b64decode(cube_c.arg.split(",")[1])[-24:]
+assert proto.encode_zone() == stored_zone, (proto.encode_zone().hex(), stored_zone.hex())
+t = proto.encode_set_time(_dt.datetime(2026, 11, 28, 17, 0))
+zone_b64, secs = t[2:-2].split(b",")
+assert base64.b64decode(zone_b64) == stored_zone
+assert _dt.datetime(2000, 1, 1) + _dt.timedelta(seconds=int(secs, 16)) == _dt.datetime(2026, 11, 28, 17, 0)
+h = [m for m in INIT_RESPONSE_1 if m.cmd == "H"][0].arg
+assert proto.parse_h_clock(h) == _dt.datetime(2015, 12, 25, 21, 39), proto.parse_h_clock(h)
+for raw, expected in (("1219", "ok"), ("1259", "verknuepfungsfehler"), ("1a19", "antwortet_nicht"),
+                      ("1a59", "verknuepfung_und_fehler"), ("0000", "keine_daten"), ("1200", "ok")):
+    assert proto.classify_status(proto.decode_status_flags(int(raw[:2], 16), int(raw[2:], 16))) == expected, raw
+print("ok: clock, set-time telegram and status classification")
 print("ALL OK 2")

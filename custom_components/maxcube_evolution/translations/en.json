@@ -33,5 +33,19 @@
         }
       }
     }
+  },
+  "entity": {
+    "sensor": {
+      "funk_status": {
+        "name": "Radio status",
+        "state": {
+          "ok": "OK",
+          "verknuepfungsfehler": "Link error",
+          "antwortet_nicht": "Not responding",
+          "verknuepfung_und_fehler": "Not responding + link error",
+          "keine_daten": "No data"
+        }
+      }
+    }
   }
 }

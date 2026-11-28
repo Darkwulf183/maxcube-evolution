@@ -1,8 +1,20 @@
 """Valve opening and Cube diagnostic sensors."""
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import PERCENTAGE, EntityCategory
-from .const import DOMAIN
+from homeassistant.util import dt as dt_util
+from .const import DOMAIN, CLOCK_TOLERANCE_MINUTES
 from .entity import CubeEntity, CubeHubEntity
+from .protocol import (
+    PROBLEM_STATES, STATUS_ERROR, STATUS_HINTS, STATUS_LINK, STATUS_LINK_AND_ERROR,
+    STATUS_NO_DATA, STATUS_OPTIONS,
+)
+
+SHORT_LABELS = {
+    STATUS_LINK: "Verknüpfungsfehler",
+    STATUS_ERROR: "antwortet nicht",
+    STATUS_LINK_AND_ERROR: "antwortet nicht + Verknüpfungsfehler",
+    STATUS_NO_DATA: "keine Daten",
+}
 
 async def async_setup_entry(hass,entry,async_add_entities):
     co=hass.data[DOMAIN][entry.entry_id]
@@ -11,7 +23,9 @@ async def async_setup_entry(hass,entry,async_add_entities):
         CubeDiagnostic(co, "free_memory_slots", "Freie Speicherplätze", None, "mdi:memory"),
         CubeDiagnostic(co, "command_error", "Befehlsfehler", None, "mdi:alert-circle-outline"),
         CubeRadioProblems(co),
-    ])
+        CubeDisturbances(co),
+        CubeClock(co),
+    ] + [CubeRadioStatus(co, serial) for serial in co.data])
 
 class CubeValve(CubeEntity,SensorEntity):
     _attr_name='Ventilöffnung'
@@ -44,13 +58,55 @@ class CubeDiagnostic(CubeHubEntity, SensorEntity):
         return value
 
 
-class CubeRadioProblems(CubeHubEntity, SensorEntity):
-    """Number of devices the Cube reports with a radio problem.
+def _cube_base(coordinator):
+    return coordinator.entry.data.get('cube_serial') or coordinator.entry.entry_id
 
-    A device counts when the Cube reports a link error for it, or when the device
-    does not know its gateway any more (it lost its pairing with the Cube).
-    The affected devices are listed in the attributes.
-    """
+
+class CubeRadioStatus(CubeEntity, SensorEntity):
+    """Radio status of one device, in the categories MAX! Home Automation shows
+    (ok, link error, error, error + link error) plus "no data". All status bits,
+    an explanation and the time of the last change are attributes."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = STATUS_OPTIONS
+    _attr_translation_key = "funk_status"
+
+    def __init__(self, coordinator, serial):
+        super().__init__(coordinator, serial)
+        self._attr_unique_id = f"{serial}_radio_status"
+
+    @property
+    def native_value(self):
+        return self.coordinator.status_category(self.serial)
+
+    @property
+    def icon(self):
+        value = self.native_value
+        if value in PROBLEM_STATES:
+            return "mdi:access-point-network-off"
+        if value == STATUS_NO_DATA:
+            return "mdi:help-network-outline"
+        return "mdi:access-point-check"
+
+    @property
+    def extra_state_attributes(self):
+        value = self.native_value
+        attrs = {"hinweis": STATUS_HINTS.get(value)}
+        since = self.coordinator.status_since.get(self.serial)
+        if since is not None and since[0] == value:
+            attrs["seit"] = since[1].isoformat()
+        status = self.coordinator.device_status(self.serial)
+        if status is not None:
+            attrs.update(status.as_dict())
+        return attrs
+
+
+class CubeRadioProblems(CubeHubEntity, SensorEntity):
+    """Number of devices with a radio problem (link error and/or error state).
+
+    Devices without status data (e.g. window contacts after a Cube restart) are
+    listed separately and do not count."""
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_name = "Geräte mit Funkproblem"
@@ -59,32 +115,101 @@ class CubeRadioProblems(CubeHubEntity, SensorEntity):
 
     def __init__(self, coordinator):
         super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.entry.data.get('cube_serial') or coordinator.entry.entry_id}_radio_problems"
-
-    def _problems(self):
-        link, gateway, unknown = [], [], []
-        for serial in sorted(self.coordinator.data or {}):
-            status = self.coordinator.device_status(serial)
-            label = self.coordinator.device_label(serial)
-            if status is None:
-                unknown.append(label)
-                continue
-            if status.link_error:
-                link.append(label)
-            if not status.gateway_known:
-                gateway.append(label)
-        return link, gateway, unknown
+        self._attr_unique_id = f"{_cube_base(coordinator)}_radio_problems"
 
     @property
     def native_value(self):
-        link, gateway, _ = self._problems()
-        return len(set(link) | set(gateway))
+        groups, _ = self.coordinator.radio_overview()
+        return sum(len(groups.get(state, [])) for state in PROBLEM_STATES)
 
     @property
     def extra_state_attributes(self):
-        link, gateway, unknown = self._problems()
+        groups, battery_low = self.coordinator.radio_overview()
         return {
-            "funkverbindung_gestoert": link,
-            "cube_nicht_bekannt": gateway,
-            "ohne_statusdaten": unknown,
+            "verknuepfungsfehler": groups.get(STATUS_LINK, []),
+            "antwortet_nicht": groups.get(STATUS_ERROR, []),
+            "antwortet_nicht_und_verknuepfungsfehler": groups.get(STATUS_LINK_AND_ERROR, []),
+            "keine_daten": groups.get(STATUS_NO_DATA, []),
+            "batterie_schwach": battery_low,
+            "unbekannte_geraete": self.coordinator.unknown_addresses,
         }
+
+
+def disturbance_lines(coordinator):
+    """Readable list of everything that needs attention, most important first."""
+    groups, battery_low = coordinator.radio_overview()
+    lines = []
+    for state in (STATUS_LINK_AND_ERROR, STATUS_ERROR, STATUS_LINK):
+        lines += [f"{name}: {SHORT_LABELS[state]}" for name in groups.get(state, [])]
+    lines += [f"{name}: Batterie schwach" for name in battery_low]
+    offset = coordinator.clock_offset_minutes
+    if offset is not None and abs(offset) > CLOCK_TOLERANCE_MINUTES:
+        lines.append(f"Cube-Uhr weicht um {_describe_minutes(offset)} ab")
+    if coordinator.unknown_addresses:
+        lines.append(f"Unbekannte Geräte im Cube: {', '.join(coordinator.unknown_addresses)}")
+    if coordinator.command_error:
+        lines.append("Cube meldet einen Befehlsfehler")
+    return lines
+
+
+def _describe_minutes(minutes):
+    minutes = abs(minutes)
+    if minutes >= 2 * 24 * 60:
+        days = minutes / (24 * 60)
+        return f"{days / 365:.1f} Jahre" if days >= 365 else f"{round(days)} Tage"
+    if minutes >= 120:
+        return f"{round(minutes / 60)} Stunden"
+    return f"{minutes} Minuten"
+
+
+class CubeDisturbances(CubeHubEntity, SensorEntity):
+    """Everything that needs attention, as readable text on the Cube device:
+    radio problems, low batteries, a wrong Cube clock, unknown devices."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_name = "Störungen"
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{_cube_base(coordinator)}_disturbances"
+
+    @property
+    def native_value(self):
+        lines = disturbance_lines(self.coordinator)
+        if not lines:
+            return "Keine"
+        text = "; ".join(lines)
+        return text if len(text) <= 255 else text[:251] + " …"
+
+    @property
+    def icon(self):
+        return "mdi:alert-circle-outline" if disturbance_lines(self.coordinator) else "mdi:check-circle-outline"
+
+    @property
+    def extra_state_attributes(self):
+        return {"meldungen": disturbance_lines(self.coordinator)}
+
+
+class CubeClock(CubeHubEntity, SensorEntity):
+    """The Cube's own clock. After a power cut it can restart in the year 2011;
+    thermostats in automatic mode then follow a wrong time."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_name = "Cube-Uhrzeit"
+    _attr_icon = "mdi:clock-outline"
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{_cube_base(coordinator)}_cube_time"
+
+    @property
+    def native_value(self):
+        cube_time = self.coordinator.cube_time
+        if cube_time is None:
+            return None
+        return cube_time.replace(tzinfo=dt_util.get_default_time_zone())
+
+    @property
+    def extra_state_attributes(self):
+        return {"abweichung_minuten": self.coordinator.clock_offset_minutes}

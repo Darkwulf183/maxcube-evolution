@@ -4,3 +4,5 @@ DEFAULT_INTERVAL = 60
 PLATFORMS = ["climate", "binary_sensor", "sensor", "number", "select", "button"]
 # Radio commands from buttons are refused at or above this duty cycle (percent).
 RADIO_DUTY_LIMIT = 80
+# A Cube clock that is off by more than this is reported under "Störungen".
+CLOCK_TOLERANCE_MINUTES = 10

@@ -384,3 +384,121 @@ def send_wakeup(host: str, port: int, address: int) -> tuple[int, bool, int] | N
     """Send a wake-up; returns the S: status if the Cube sent one."""
     lines = exchange(host, port, encode_wakeup(address))
     return next((decoded for line in reversed(lines) if (decoded := decode_status_line(line)) is not None), None)
+
+
+# --- Classification of the status bits ------------------------------------
+
+STATUS_OK = "ok"
+STATUS_NO_DATA = "keine_daten"
+STATUS_LINK = "verknuepfungsfehler"
+STATUS_ERROR = "antwortet_nicht"
+STATUS_LINK_AND_ERROR = "verknuepfung_und_fehler"
+STATUS_OPTIONS = [STATUS_OK, STATUS_LINK, STATUS_ERROR, STATUS_LINK_AND_ERROR, STATUS_NO_DATA]
+PROBLEM_STATES = {STATUS_LINK, STATUS_ERROR, STATUS_LINK_AND_ERROR}
+
+STATUS_HINTS = {
+    STATUS_OK: "Keine Störung gemeldet.",
+    STATUS_LINK: (
+        "Verknüpfungsfehler (Link-Fehler): Das Gerät kann mit seinen Partnern im Raum "
+        "(Fensterkontakt, Wandthermostat, andere Thermostate) nicht richtig zusammenarbeiten. "
+        "Am Thermostat blinkt dann meist das Antennensymbol. Meist eine Konfigurationsfrage: "
+        "Konfiguration erneut senden, sonst Gerät löschen und neu anlernen."
+    ),
+    STATUS_ERROR: (
+        "Fehlerzustand: Der Cube meldet, dass das Gerät nicht wie erwartet antwortet. "
+        "Batterien, Funkweg und Funkauslastung prüfen, dann Aufwecken und Konfiguration "
+        "erneut senden. Bleibt der Fehler, das Gerät neu anlernen."
+    ),
+    STATUS_LINK_AND_ERROR: (
+        "Fehlerzustand und Verknüpfungsfehler: Das Gerät antwortet nicht richtig und kann "
+        "auch mit seinen Partnern im Raum nicht zusammenarbeiten. Batterien prüfen, sonst "
+        "Gerät löschen und neu anlernen."
+    ),
+    STATUS_NO_DATA: (
+        "Keine Statusdaten: Der Cube hat von diesem Gerät seit seinem letzten Start nichts "
+        "gehört. Bei Fensterkontakten normal, bis das Fenster einmal geöffnet wird. "
+        "Bleibt es bei einem Thermostat so, erreicht es den Cube nicht."
+    ),
+}
+
+
+def classify_status(status: "DeviceStatus | None") -> str:
+    """One state per device, following the pictograms of MAX! Home Automation
+    (ok, link error, error, error + link error) plus "no data".
+
+    The "gateway known" bit is not used: right after a Cube restart it can be
+    clear for devices that work fine, and MAX! Home Automation does not show it.
+    """
+    if status is None or not (status.valid or status.initialized or status.error or status.link_error):
+        return STATUS_NO_DATA
+    if status.error and status.link_error:
+        return STATUS_LINK_AND_ERROR
+    if status.link_error:
+        return STATUS_LINK
+    if status.error:
+        return STATUS_ERROR
+    return STATUS_OK
+
+
+def parse_l_addresses(message: str) -> list[str]:
+    """RF addresses of all submessages in an L: payload (upper-case hex)."""
+    try:
+        data = base64.b64decode(message.strip())
+    except ValueError:
+        return []
+    result, pos = [], 0
+    while pos + 3 < len(data):
+        length = data[pos]
+        if length < 3:
+            break
+        result.append(data[pos + 1:pos + 4].hex().upper())
+        pos += length + 1
+    return result
+
+
+# --- Cube clock ------------------------------------------------------------
+
+def parse_h_clock(message: str):
+    """Cube local date and time from an H: payload (naive datetime), or None.
+
+    Field 7 is the date as hex YYMMDD (year since 2000), field 8 the time as hex
+    HHMM, as in Kazakov's Get_H.
+    """
+    import datetime as _dt
+    fields = message.strip().split(",")
+    if len(fields) < 9:
+        return None
+    try:
+        date = int(fields[7], 16)
+        time_ = int(fields[8], 16)
+        return _dt.datetime(2000 + (date >> 16), (date >> 8) & 0xFF, date & 0xFF,
+                            (time_ >> 8) & 0xFF, time_ & 0xFF)
+    except ValueError:
+        return None
+
+
+# Central European time zone as the Cube stores it (Kazakov's CET / CEST
+# Zone_Data): name, start month, weekday (0 = Sunday), hour, UTC offset in seconds.
+_CET = (b"CET", 10, 0, 3, 3600)
+_CEST = (b"CEST", 3, 0, 2, 7200)
+
+
+def encode_zone(winter=_CET, summer=_CEST) -> bytes:
+    def block(zone):
+        name, month, weekday, hour, offset = zone
+        return (name.ljust(5, b"\0") + bytes((month, weekday, hour))
+                + (offset & 0xFFFFFFFF).to_bytes(4, "big"))
+    return block(winter) + block(summer)
+
+
+def encode_set_time(local_now) -> bytes:
+    """Set the Cube's clock and time zone (v: command, Kazakov's Set_Time).
+
+    ``local_now`` is the local wall-clock time (naive); the Cube counts seconds
+    since 2000-01-01 00:00 local time.
+    """
+    import datetime as _dt
+    seconds = int((local_now - _dt.datetime(2000, 1, 1)).total_seconds())
+    if seconds <= 0:
+        raise ValueError("Time before 2000")
+    return b"v:" + base64.b64encode(encode_zone()) + b"," + f"{seconds:x}".encode("ascii") + b"\r\n"

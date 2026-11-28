@@ -33,5 +33,19 @@
         }
       }
     }
+  },
+  "entity": {
+    "sensor": {
+      "funk_status": {
+        "name": "Funkstatus",
+        "state": {
+          "ok": "OK",
+          "verknuepfungsfehler": "Verknüpfungsfehler",
+          "antwortet_nicht": "Antwortet nicht",
+          "verknuepfung_und_fehler": "Antwortet nicht + Verknüpfungsfehler",
+          "keine_daten": "Keine Daten"
+        }
+      }
+    }
   }
 }

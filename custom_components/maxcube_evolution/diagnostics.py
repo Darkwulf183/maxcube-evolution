@@ -25,6 +25,7 @@ async def async_get_config_entry_diagnostics(hass, entry):
             "actual_temperature": getattr(dev, "actual_temperature", None),
             "valve_position": getattr(dev, "valve_position", None),
             "battery": getattr(dev, "battery", None),
+            "radio_status": co.status_category(serial),
             "status": status.as_dict() if status is not None else None,
             "loaded_configuration": asdict(config) if is_dataclass(config) else None,
         })
@@ -37,6 +38,9 @@ async def async_get_config_entry_diagnostics(hass, entry):
             "free_memory_slots": co.free_memory_slots,
             "command_error": co.command_error,
             "last_update_success": co.last_update_success,
+            "cube_time": co.cube_time.isoformat() if co.cube_time else None,
+            "clock_offset_minutes": co.clock_offset_minutes,
+            "unknown_addresses": co.unknown_addresses,
         },
         "devices": devices,
     }

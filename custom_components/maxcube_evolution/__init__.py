@@ -5,9 +5,11 @@ from .discovery import discover, reboot
 import logging
 from dataclasses import replace
 from .protocol import (
-    RESET_ERROR, encode_display, encode_vacation, fetch_config, send_boost,
-    send_config, send_telegram, send_wakeup,
+    RESET_ERROR, STATUS_NO_DATA, classify_status, encode_display,
+    encode_set_time, encode_vacation, fetch_config, send_boost, send_config,
+    send_telegram, send_wakeup,
 )
+from homeassistant.util import dt as dt_util
 from .cube import EvolutionCube
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -34,6 +36,8 @@ class CubeCoordinator(DataUpdateCoordinator):
         self.duty_cycle = None
         self.free_memory_slots = None
         self.command_error = None
+        # serial -> (status category, local time since when it has that category)
+        self.status_since = {}
         # Stable identifier of the Cube device in the device registry.
         self.cube_device_id = entry.data.get("cube_serial") or entry.entry_id
         # Device registry id of the Cube device (set in async_setup_entry).
@@ -65,7 +69,16 @@ class CubeCoordinator(DataUpdateCoordinator):
                 self.duty_cycle = self.cube.duty_cycle
                 self.free_memory_slots = self.cube.free_memory_slots
             return {device.serial: device for device in self.cube.devices if device.serial}
-        except (OSError, TimeoutError, ConnectionError) as exc:
+        except (TimeoutError, ConnectionRefusedError) as exc:
+            self._drop_cube()
+            raise UpdateFailed(
+                "Keine Verbindung zum MAX! Cube (%s). Der Cube nimmt nur sehr wenige "
+                "Verbindungen gleichzeitig an: Läuft noch ein anderes Programm mit "
+                "Verbindung zum Cube, z. B. MAX! Home Automation, die MAX!-Software, "
+                "die Core-Integration maxcube oder eine zweite Home-Assistant-Instanz?"
+                % ("Zeitüberschreitung" if isinstance(exc, TimeoutError) else "abgelehnt")
+            ) from exc
+        except (OSError, ConnectionError) as exc:
             if self.cube is not None:
                 try:
                     self.cube.disconnect()
@@ -77,7 +90,9 @@ class CubeCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         async with self._io_lock:
             try:
-                return await self.hass.async_add_executor_job(self._sync_update)
+                result = await self.hass.async_add_executor_job(self._sync_update)
+                self._track_status(result)
+                return result
             except UpdateFailed:
                 # Discovery is a recovery path for DHCP changes, not every poll.
                 serial = self.entry.data.get("cube_serial")
@@ -97,6 +112,68 @@ class CubeCoordinator(DataUpdateCoordinator):
                     except OSError:
                         pass
                 raise
+
+    def _drop_cube(self):
+        if self.cube is not None:
+            try:
+                self.cube.disconnect()
+            except (OSError, TimeoutError):
+                pass
+        self.cube = None
+
+    def _track_status(self, data):
+        now = dt_util.now()
+        for serial in data or {}:
+            category = self.status_category(serial, data)
+            previous = self.status_since.get(serial)
+            if previous is None or previous[0] != category:
+                self.status_since[serial] = (category, now)
+
+    def status_category(self, serial, data=None):
+        device = (data if data is not None else self.data or {}).get(serial)
+        if device is None or self.cube is None or not hasattr(self.cube, "status_of"):
+            return STATUS_NO_DATA
+        return classify_status(self.cube.status_of(device))
+
+    def radio_overview(self):
+        """Central overview of all devices, grouped like MAX! Home Automation."""
+        groups = {}
+        battery_low = []
+        for serial in sorted(self.data or {}):
+            label = self.device_label(serial)
+            groups.setdefault(self.status_category(serial), []).append(label)
+            status = self.device_status(serial)
+            if status is not None and status.battery_low:
+                battery_low.append(label)
+        return groups, battery_low
+
+    @property
+    def cube_time(self):
+        return getattr(self.cube, "cube_time", None)
+
+    @property
+    def clock_offset_minutes(self):
+        cube_time = self.cube_time
+        if cube_time is None:
+            return None
+        local = dt_util.now().replace(tzinfo=None, second=0, microsecond=0)
+        return round((cube_time - local).total_seconds() / 60)
+
+    @property
+    def unknown_addresses(self):
+        return list(getattr(self.cube, "unknown_addresses", []) or [])
+
+    async def async_set_time(self):
+        """Set the Cube's clock to Home Assistant's local time (v:, Kazakov's Set_Time)."""
+        telegram = encode_set_time(dt_util.now().replace(tzinfo=None))
+        async with self._io_lock:
+            try:
+                await self.hass.async_add_executor_job(
+                    send_telegram, self.host, self.entry.data[CONF_PORT], telegram
+                )
+            except OSError as exc:
+                raise HomeAssistantError(f"Uhrzeit setzen fehlgeschlagen: {exc}") from exc
+        await self.async_request_refresh()
 
     def _sync_set(self, serial, temperature, mode):
         if self.cube is None:
@@ -367,6 +444,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         name="MAX! Cube",
         manufacturer="eQ-3",
         model="MAX! Cube LAN Gateway",
+        **({"sw_version": coordinator.cube.firmware_version}
+           if getattr(coordinator.cube, "firmware_version", None) else {}),
     )
     coordinator.cube_registry_id = cube_device.id
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator

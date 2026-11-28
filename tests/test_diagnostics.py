@@ -82,13 +82,22 @@ comps = mod("homeassistant.components")
 comps.persistent_notification = mod("homeassistant.components.persistent_notification", async_create=lambda *a, **k: None)
 mod("homeassistant.components.binary_sensor", BinarySensorEntity=object, BinarySensorDeviceClass=Flag)
 mod("homeassistant.components.sensor", SensorEntity=object,
-    SensorStateClass=types.SimpleNamespace(MEASUREMENT="measurement"))
+    SensorStateClass=types.SimpleNamespace(MEASUREMENT="measurement"),
+    SensorDeviceClass=types.SimpleNamespace(ENUM="enum", TIMESTAMP="timestamp"))
 mod("homeassistant.components.button", ButtonEntity=object)
 mod("homeassistant.components.select", SelectEntity=type("SelectEntity", (), {"options": property(lambda self: self._attr_options)}))
 mod("homeassistant.components.number", NumberEntity=object, NumberMode=types.SimpleNamespace(BOX="box"))
 mod("homeassistant.components.diagnostics", async_redact_data=lambda d, keys: {
     k: ({kk: ("**REDACTED**" if kk in keys else vv) for kk, vv in v.items()} if isinstance(v, dict) else v)
     for k, v in d.items()})
+import datetime as _dtm
+import zoneinfo as _zi
+_TZ = _zi.ZoneInfo("Europe/Berlin")
+FAKE_NOW = {"now": _dtm.datetime(2026, 11, 28, 17, 0, tzinfo=_TZ)}
+mod("homeassistant.util")
+mod("homeassistant.util.dt", now=lambda: FAKE_NOW["now"], get_default_time_zone=lambda: _TZ,
+    as_local=lambda d: d.astimezone(_TZ))
+sys.modules["homeassistant.util"].dt = sys.modules["homeassistant.util.dt"]
 mod("custom_components").__path__ = [PKG + "/custom_components"]
 
 import importlib  # noqa: E402
@@ -132,6 +141,7 @@ messages = [m for m in INIT_RESPONSE_2 if m.cmd != "L"] + [Message("L", base64.b
 with patch("maxcube.cube.Commander") as Commander:
     Commander.return_value.update.return_value = messages
     co.data = co._sync_update()
+co._track_status(co.data)  # done by _async_update_data in the real flow
 
 print("devices:", {s: (d.rf_address, d.name) for s, d in co.data.items()})
 assert (co.duty_cycle, co.free_memory_slots) == (0x4b, 0x29)
@@ -162,10 +172,27 @@ print("ok: per-device link/error/panel entities")
 
 sens = added(sensor)
 prob = [e for e in sens if type(e).__name__ == "CubeRadioProblems"][0]
-assert prob.native_value == 1, prob.native_value
+# thermostat: link error -> problem; window contact: error bit -> problem
+assert prob.native_value == 2, prob.native_value
 attrs = prob.extra_state_attributes
-assert attrs["funkverbindung_gestoert"] == attrs["cube_nicht_bekannt"] == [co.device_label(thermo)], attrs
+assert attrs["verknuepfungsfehler"] == [co.device_label(thermo)], attrs
+assert attrs["antwortet_nicht"] == [co.device_label(contact)], attrs
+assert attrs["keine_daten"] == [] and attrs["unbekannte_geraete"] == [], attrs
 print("ok: summary sensor ->", prob.native_value, attrs)
+status_ents = {e.serial: e for e in sens if type(e).__name__ == "CubeRadioStatus"}
+assert status_ents[thermo].native_value == "verknuepfungsfehler"
+assert status_ents[contact].native_value == "antwortet_nicht"
+assert status_ents[wall].native_value == "ok"
+a = status_ents[thermo].extra_state_attributes
+assert a["link_error"] is True and "Antennensymbol" in a["hinweis"] and "seit" in a, a
+print("ok: per-device radio status ->", {co.device_label(k): v.native_value for k, v in status_ents.items()})
+dist = [e for e in sens if type(e).__name__ == "CubeDisturbances"][0]
+print("ok: Störungen ->", dist.native_value)
+assert co.device_label(thermo) in dist.native_value and "Cube-Uhr" in dist.native_value
+clock = [e for e in sens if type(e).__name__ == "CubeClock"][0]
+# sample H: line has date 11-02-03 17:2a -> 2017-02-03 23:42, far from "now"
+assert clock.native_value.year == 2017 and clock.extra_state_attributes["abweichung_minuten"] < -60 * 24 * 365
+print("ok: Cube clock ->", clock.native_value, clock.extra_state_attributes)
 
 btns = added(button)
 names = sorted((type(b).__name__, co.device_label(getattr(b, "serial", "")) if hasattr(b, "serial") else "cube") for b in btns)

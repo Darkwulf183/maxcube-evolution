@@ -1,18 +1,15 @@
-### Neu
-- **Wandthermostate:** Komfort-, Eco-, Min-/Max-Temperatur, Offset und Fenster-offen-Temperatur einstellbar, dazu „Konfiguration laden“, „Konfiguration erneut senden“ und „Aufwecken“
-- **Anzeige am Wandthermostat:** Tasten „Anzeige: Isttemperatur“ und „Anzeige: Solltemperatur“
-- **Urlaubsmodus mit Enddatum:** neue Aktion `maxcube_evolution.set_vacation`
-- **Fehler zurücksetzen:** Taste am Cube, setzt den Fehlerzustand des Cubes zurück (kein Funkbefehl)
-- **Dunkle Icon-Varianten** für den Dark Mode (ab HA 2026.3)
+### Neu: Störungen auf einen Blick
+- **Funkstatus je Gerät:** `OK`, `Verknüpfungsfehler`, `Antwortet nicht`, `Antwortet nicht + Verknüpfungsfehler` oder `Keine Daten`, eingeordnet wie in MAX! Home Automation. In den Attributen: ein Hinweis, was zu tun ist, seit wann der Zustand besteht, und alle Statusbits.
+- **Störungen am Cube:** alles, was Aufmerksamkeit braucht, als lesbarer Text (Geräte mit Funkproblem, schwache Batterien, falsche Cube-Uhrzeit, unbekannte Geräte, Befehlsfehler).
+- **Cube-Uhrzeit** als Sensor, mit Abweichung zur Ortszeit
+- Taste **Uhrzeit setzen** am Cube: stellt Uhrzeit und Zeitzone (MEZ/MESZ) wie MAX! Home Automation. Wichtig nach einem Stromausfall, wenn der Cube im Jahr 2011 startet.
+- **Unbekannte (verwaiste) Geräte**, die der Cube meldet, aber nicht kennt, werden angezeigt.
+- **Firmware** des Cubes am Gerät
 
-### Korrekturen
-- **Boost-Dauer** ist jetzt eine Auswahl und erlaubt auch **60 Minuten** (vorher nur bis 30). Die bisherige Zahl-Entität wird automatisch entfernt.
-- **Neue IP-Adresse** des Cubes nach einem DHCP-Wechsel wird jetzt dauerhaft gespeichert, nicht nur bis zum nächsten Neustart.
-- Alle Funkbefehle aus der Oberfläche werden ab 80 % Funkauslastung abgelehnt (vorher nur die Diagnose-Tasten).
-- Fehlermeldungen sind jetzt verständlich auf Deutsch statt „Unbekannter Fehler“.
-
-### Entwicklung
-- Tests liegen jetzt im Repository (`tests/`) und laufen bei jedem Push auf GitHub.
+### Korrigiert
+- **Geräte mit Funkproblem** zählt jetzt Verknüpfungsfehler **und** Fehlerzustand. Geräte ohne Daten (z. B. Fensterkontakte nach einem Cube-Neustart) zählen nicht mehr als Problem und stehen in einer eigenen Liste. Vorher wurden Thermostate mit Fehlerzustand übersehen und harmlose Fensterkontakte mitgezählt.
+- **Klare Meldung**, wenn der Cube belegt ist: Statt „timed out“ ein Hinweis auf andere Programme mit Verbindung zum Cube.
+- **Temperaturen** werden in Home Assistant 2026.11+ über `native_current_temperature` / `native_target_temperature` geliefert (die alten Namen fallen mit 2027.11 weg). Ältere Versionen funktionieren weiter.
 
 ### Installation
 HACS → ⋮ → Benutzerdefinierte Repositories → `https://github.com/Darkwulf183/maxcube-evolution` (Typ: Integration). Danach Home Assistant neu starten.

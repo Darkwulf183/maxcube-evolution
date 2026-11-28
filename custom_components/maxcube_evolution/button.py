@@ -6,7 +6,7 @@ from .entity import CubeEntity, CubeHubEntity
 
 async def async_setup_entry(hass, entry, async_add_entities):
     co = hass.data[DOMAIN][entry.entry_id]
-    entities = [MigrateCoreButton(co), ResetErrorButton(co)]
+    entities = [MigrateCoreButton(co), ResetErrorButton(co), SetTimeButton(co)]
     for serial, dev in co.data.items():
         if getattr(dev, "rf_address", None) is None:
             continue
@@ -97,6 +97,26 @@ class ResetErrorButton(CubeHubEntity, ButtonEntity):
 
     async def async_press(self):
         await self.coordinator.async_reset_error()
+
+
+class SetTimeButton(CubeHubEntity, ButtonEntity):
+    """Set the Cube's clock to Home Assistant's local time (v:, as MAX! Home
+    Automation does). Needed after a power cut, when the Cube restarts in 2011."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_name = "Uhrzeit setzen"
+    _attr_icon = "mdi:clock-edit-outline"
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.cube_device_id}_set_time"
+
+    @property
+    def available(self):
+        return self.coordinator.cube is not None
+
+    async def async_press(self):
+        await self.coordinator.async_set_time()
 
 
 class MigrateCoreButton(CubeHubEntity, ButtonEntity):

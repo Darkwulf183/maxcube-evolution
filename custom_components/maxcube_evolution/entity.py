@@ -29,11 +29,14 @@ def via_cube(coordinator) -> dict:
 
 
 def cube_device_info(coordinator) -> DeviceInfo:
+    firmware = getattr(coordinator.cube, "firmware_version", None)
+    extra = {"sw_version": firmware} if firmware else {}
     return DeviceInfo(
         identifiers={(DOMAIN, coordinator.cube_device_id)},
         name="MAX! Cube",
         manufacturer="eQ-3",
         model="MAX! Cube LAN Gateway",
+        **extra,
     )
 
 

@@ -19,8 +19,9 @@ Home-Assistant-Integration für das **eQ-3 MAX! Cube LAN Gateway** mit Heizkörp
 - **Parameter der Heizkörperthermostate** einstellbar: Komfort-, Eco-, Min-/Max-Temperatur, Offset, Fenster-offen-Temperatur und -Dauer, Boost-Dauer (bis 60 min) und -Ventilöffnung, maximale Ventilöffnung, Ventil-Offset
 - **Parameter der Wandthermostate** einstellbar: Komfort-, Eco-, Min-/Max-Temperatur, Offset, Fenster-offen-Temperatur
 - **Anzeige am Wandthermostat** umschaltbar zwischen Ist- und Solltemperatur
-- **Cube-Diagnose**: Funkauslastung (Duty Cycle), freie Speicherplätze, Befehlsfehler, Anzahl der Geräte mit Funkproblem
-- **Funk-Diagnose je Gerät**: Funkverbindung, Fehler-Bit und Bediensperre, direkt aus den Statusdaten des Cubes
+- **Cube-Diagnose**: Störungen als lesbarer Text, Geräte mit Funkproblem, Funkauslastung (Duty Cycle), freie Speicherplätze, Befehlsfehler, Cube-Uhrzeit, Firmware
+- **Funk-Diagnose je Gerät** wie in MAX! Home Automation: Funkstatus mit Hinweis, Funkverbindung, Fehlerzustand, Bediensperre
+- **Uhrzeit des Cubes setzen**, z. B. nach einem Stromausfall
 - **Nicht synchrone Thermostate reparieren**: Konfiguration erneut senden, Gerät aufwecken
 - **Diagnose herunterladen** mit allen Statusdaten für die Fehlersuche
 - **Automatische Suche** des Cubes im Netzwerk. Ein über die Suche eingerichteter Cube wird nach einem IP-Wechsel (DHCP) wiedergefunden, und die neue Adresse wird gespeichert.
@@ -91,29 +92,50 @@ data:
 
 ## Funkprobleme finden und beheben
 
-Blinkt am Thermostat das Antennensymbol, hat das Gerät laut eQ-3-Anleitung die Funkverbindung verloren. Schnelles Blinken kann auch bedeuten, dass das Funkbudget (Duty Cycle) aufgebraucht ist.
+Blinkt am Thermostat das Antennensymbol, hat das Gerät laut eQ-3-Anleitung die Verbindung zu angelernten MAX!-Komponenten verloren. Das kann der Cube sein, aber auch ein Partner im selben Raum (Fensterkontakt, Wandthermostat). Schnelles Blinken kann auch bedeuten, dass das Funkbudget (Duty Cycle) aufgebraucht ist.
 
-Der Cube meldet bei jeder Abfrage für jedes Gerät einige Statusbits. MAX! Cube Evolution zeigt sie als Diagnose-Entitäten am jeweiligen Gerät an. Dafür wird nichts zusätzlich gefunkt.
+Der Cube meldet bei jeder Abfrage für jedes Gerät seine Statusbits. MAX! Cube Evolution wertet sie so aus wie MAX! Home Automation und zeigt sie direkt am Gerät und gesammelt am Cube an. Dafür wird nichts zusätzlich gefunkt.
+
+### Am Gerät
 
 | Entität | Bedeutung |
 |---|---|
-| **Funkverbindung** | Aus = der Cube meldet einen Verbindungsfehler zum Gerät. Alle Statusbits stehen in den Attributen. |
-| **Fehler gemeldet** | Allgemeines Fehler-Bit des Cubes für das Gerät |
+| **Funkstatus** | `OK`, `Verknüpfungsfehler`, `Antwortet nicht`, `Antwortet nicht + Verknüpfungsfehler` oder `Keine Daten`. In den Attributen stehen ein Hinweis, was zu tun ist, seit wann der Zustand besteht und alle Statusbits. |
+| **Funkverbindung** | Aus = Verknüpfungsfehler (Link-Fehler) |
+| **Fehler gemeldet** | An = Fehlerzustand, das Gerät antwortet nicht wie erwartet |
 | **Bediensperre** | Die Tasten am Gerät sind gesperrt |
-| **Geräte mit Funkproblem** (am Cube) | Anzahl der Geräte mit Verbindungsfehler oder ohne Kopplung zum Cube („Cube nicht bekannt“). Die Namen stehen in den Attributen. |
 
-Wenn ein Heizkörperthermostat nicht mehr synchron ist:
+Was die Zustände bedeuten:
 
-1. **Funkauslastung** am Cube prüfen. Liegt sie hoch, erst warten, bis sie gesunken ist.
-2. Am Thermostat **Aufwecken** drücken. Das ist ein Funkbefehl.
+- **Verknüpfungsfehler:** Das Gerät kann mit seinen Partnern im Raum nicht richtig zusammenarbeiten. Ein Thermostat reagiert dann zum Beispiel nicht auf den Fensterkontakt, lässt sich aber weiter über den Cube steuern. Meist eine Konfigurationsfrage.
+- **Antwortet nicht:** Der Cube meldet einen Fehlerzustand für das Gerät. Batterien, Funkweg und Funkauslastung prüfen.
+- **Keine Daten:** Der Cube hat seit seinem letzten Start nichts von dem Gerät gehört. Bei Fensterkontakten ist das normal, bis das Fenster einmal geöffnet wird. Bleibt ein Thermostat so, erreicht es den Cube nicht.
+
+### Am Cube
+
+| Entität | Bedeutung |
+|---|---|
+| **Störungen** | Alles, was Aufmerksamkeit braucht, als lesbarer Text: Geräte mit Funkproblem, schwache Batterien, falsche Cube-Uhrzeit, unbekannte Geräte, Befehlsfehler. Sonst `Keine`. |
+| **Geräte mit Funkproblem** | Anzahl der Geräte mit Verknüpfungsfehler oder Fehlerzustand. Die Attribute listen die Geräte je Zustand, dazu Geräte ohne Daten, schwache Batterien und Geräte, die der Cube meldet, aber nicht kennt (verwaiste Geräte). |
+| **Cube-Uhrzeit** | Die Uhr des Cubes, mit der Abweichung in Minuten als Attribut |
+
+### Was hilft
+
+1. **Funkauslastung** am Cube prüfen. Liegt sie hoch, erst warten.
+2. Am Gerät **Aufwecken** drücken (ein Funkbefehl).
 3. **Konfiguration erneut senden** drücken. Die Integration liest die im Cube gespeicherte Konfiguration und schickt sie noch einmal an das Thermostat, wie „An Gerät senden“ in der MAX!-Software. Das sind zwei Funkbefehle beim Heizkörperthermostat, einer beim Wandthermostat.
-4. Bleibt die **Funkverbindung** gestört: Batterien prüfen, Abstand oder Störquellen zum Cube prüfen. Steht ein Gerät unter „Cube nicht bekannt“, muss es neu angelernt werden.
+4. Bleibt der Fehler: Batterien tauschen, Funkweg prüfen.
+5. Hilft das nicht, das Gerät löschen und neu anlernen, zum Beispiel mit MAX! Home Automation oder der MAX!-Software. Bei Verknüpfungsfehlern im Raum mit Wandthermostat am besten alle Geräte des Raums. **Evolution vorher deaktivieren**, sonst kämpfen beide Programme um die Verbindung zum Cube.
 
-Beide Tasten verweigern den Dienst, solange die Funkauslastung bei 80 % oder höher liegt.
+Alle Funkbefehle aus der Oberfläche werden abgelehnt, solange die Funkauslastung bei 80 % oder höher liegt. Meldet der Cube bei **Befehlsfehler** dauerhaft „Fehler“, setzt die Taste **Fehler zurücksetzen** am Cube den Fehlerzustand zurück.
 
-Meldet der Cube bei **Befehlsfehler** dauerhaft „Fehler“, setzt die Taste **Fehler zurücksetzen** am Cube den Fehlerzustand zurück. Das ist kein Funkbefehl.
+### Uhrzeit des Cubes
 
-Für eine genauere Fehlersuche: **Einstellungen → Geräte & Dienste → MAX! Cube Evolution → ⋮ → Diagnose herunterladen**. Die Datei enthält Statusbits, Werte und geladene Konfigurationen aller Geräte. IP-Adresse und Cube-Seriennummer sind darin unkenntlich gemacht.
+Nach einem Stromausfall startet der Cube mit einer falschen Uhrzeit, oft im Jahr 2011. Thermostate im Automatikmodus folgen dann einer falschen Zeit. „Störungen“ meldet eine Abweichung von mehr als 10 Minuten. Die Taste **Uhrzeit setzen** am Cube stellt Uhrzeit und Zeitzone (MEZ/MESZ) auf die Ortszeit von Home Assistant, so wie MAX! Home Automation.
+
+### Fehlersuche im Detail
+
+**Einstellungen → Geräte & Dienste → MAX! Cube Evolution → ⋮ → Diagnose herunterladen**. Die Datei enthält Funkstatus, Statusbits, Werte und geladene Konfigurationen aller Geräte sowie Uhrzeit und Firmware des Cubes. IP-Adresse und Cube-Seriennummer sind darin unkenntlich gemacht.
 
 ## Umstieg von der Core-Integration `maxcube`
 
@@ -145,7 +167,7 @@ Der Cube darf nur begrenzt funken. Erreicht die Funkauslastung **100 %**, sendet
 ## Fehlerbehebung
 
 - **Cube wird nicht gefunden:** UDP-Port 23272 muss erreichbar sein, Home Assistant und Cube im selben Netz. Sonst **IP-Adresse manuell eingeben**.
-- **„Keine Verbindung zum Cube möglich“:** Läuft noch die MAX!-Software, MAX! Home Automation oder die Core-Integration `maxcube`? Diese beenden.
+- **„Keine Verbindung zum Cube möglich“ / „Keine Verbindung zum MAX! Cube (Zeitüberschreitung)“:** Der Cube nimmt nur sehr wenige Verbindungen gleichzeitig an. Läuft noch die MAX!-Software, MAX! Home Automation, die MAX!-App, die Core-Integration `maxcube`, eine ältere Vorabversion (`maxcube_extended`) oder eine zweite Home-Assistant-Instanz mit Verbindung zum Cube? Diese beenden.
 - **Parameter „nicht verfügbar“:** Zuerst **Konfiguration laden** drücken.
 - **„Die Core-Integration maxcube ist noch aktiv“:** `maxcube:` aus der `configuration.yaml` entfernen und neu starten.
 - **„Cube reported a command error“ / „Cube meldet einen Fehler“:** Meist ist die Funkauslastung zu hoch oder die Funkverbindung zum Gerät gestört. Etwas warten und erneut versuchen.

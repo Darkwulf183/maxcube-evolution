@@ -27,9 +27,18 @@ async def async_setup_entry(hass, entry, async_add_entities):
         "async_set_vacation",
     )
 
+# Home Assistant 2026.11 renamed current_temperature / target_temperature to
+# native_* (the old names stop working in 2027.11). Older versions only know the
+# old names, so the class provides whichever this version expects.
+_NATIVE_TEMPERATURES = hasattr(ClimateEntity, "native_current_temperature")
+_NATIVE_UNIT = hasattr(ClimateEntity, "native_temperature_unit")
+
 class CubeClimate(CubeEntity,ClimateEntity):
     _attr_name = None
-    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    if _NATIVE_UNIT:
+        _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    else:
+        _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = 0.5
     _attr_hvac_modes = [HVACMode.OFF,HVACMode.AUTO,HVACMode.HEAT]
     _attr_preset_modes = [PRESET_NONE,PRESET_BOOST,PRESET_COMFORT,PRESET_ECO,PRESET_AWAY,"on"]
@@ -43,13 +52,25 @@ class CubeClimate(CubeEntity,ClimateEntity):
     @property
     def max_temp(self):
         return self.device.max_temperature or 30.0
-    @property
-    def current_temperature(self):
+    def _current(self):
         return self.device.actual_temperature
-    @property
-    def target_temperature(self):
+    def _target(self):
         t=self.device.target_temperature
         return t if t is not None and self.min_temp<=t<=self.max_temp else None
+    if _NATIVE_TEMPERATURES:
+        @property
+        def native_current_temperature(self):
+            return self._current()
+        @property
+        def native_target_temperature(self):
+            return self._target()
+    else:
+        @property
+        def current_temperature(self):
+            return self._current()
+        @property
+        def target_temperature(self):
+            return self._target()
     @property
     def hvac_mode(self):
         d=self.device

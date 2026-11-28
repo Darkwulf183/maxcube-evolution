@@ -10,7 +10,7 @@ import logging
 
 from maxcube.cube import MaxCube
 
-from .protocol import parse_h_duty_slots, parse_l_status
+from .protocol import parse_h_clock, parse_h_duty_slots, parse_l_addresses, parse_l_status
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -21,6 +21,10 @@ class EvolutionCube(MaxCube):
         self.device_status = {}
         self.duty_cycle = None
         self.free_memory_slots = None
+        self.cube_time = None  # Cube local time from the last H: line (naive)
+        # Devices the Cube reports in L: but does not list in its M: data
+        # (MAX! Home Automation calls them orphaned / faulty).
+        self.unknown_addresses = []
         super().__init__(host, port)
 
     def parse_h_message(self, message):
@@ -32,11 +36,17 @@ class EvolutionCube(MaxCube):
             return
         if values is not None:
             self.duty_cycle, self.free_memory_slots = values
+        try:
+            self.cube_time = parse_h_clock(message)
+        except Exception:
+            _LOGGER.debug("Could not read clock from H: %s", message, exc_info=True)
 
     def parse_l_message(self, message):
         super().parse_l_message(message)
         try:
             self.device_status.update(parse_l_status(message))
+            known = {str(d.rf_address).upper() for d in self.devices if d.rf_address}
+            self.unknown_addresses = sorted(a for a in parse_l_addresses(message) if a not in known)
         except Exception:
             _LOGGER.debug("Could not read status bits from L: %s", message, exc_info=True)
 
