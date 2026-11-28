@@ -4,8 +4,8 @@ import asyncio
 from .discovery import discover, reboot
 import logging
 from dataclasses import replace
-from .protocol import fetch_config, send_config, send_boost, read_cube_header
-from maxcube.cube import MaxCube
+from .protocol import fetch_config, send_config, send_boost, send_wakeup
+from .cube import EvolutionCube
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
@@ -13,7 +13,7 @@ from homeassistant.components import persistent_notification
 from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from .const import DOMAIN, DEFAULT_INTERVAL, PLATFORMS
+from .const import DOMAIN, DEFAULT_INTERVAL, PLATFORMS, RADIO_DUTY_LIMIT
 from .migration import async_migrate_core_entities, format_result
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,7 +28,6 @@ class CubeCoordinator(DataUpdateCoordinator):
         self.duty_cycle = None
         self.free_memory_slots = None
         self.command_error = None
-        self._header_poll_count = 0
         # Stable identifier of the Cube device in the device registry.
         self.cube_device_id = entry.data.get("cube_serial") or entry.entry_id
         # Device registry id of the Cube device (set in async_setup_entry).
@@ -36,7 +35,7 @@ class CubeCoordinator(DataUpdateCoordinator):
 
     def _release_connection(self):
         """Close the maxcube-api TCP connection so other short-lived connections
-        (H header read, c:/s: telegrams) are not blocked by an idle socket."""
+        (c:/s:/z: telegrams) are not blocked by an idle socket."""
         if self.cube is None:
             return
         try:
@@ -50,11 +49,15 @@ class CubeCoordinator(DataUpdateCoordinator):
                 # The constructor already performs the first update over a
                 # persistent connection, so the flag must be set afterwards
                 # and the connection closed explicitly.
-                self.cube = MaxCube(self.host, self.entry.data[CONF_PORT])
+                self.cube = EvolutionCube(self.host, self.entry.data[CONF_PORT])
                 self.cube.use_persistent_connection = False
             else:
                 self.cube.update()
             self._release_connection()
+            # Duty cycle and free slots come with the H: line of every update.
+            if getattr(self.cube, "duty_cycle", None) is not None:
+                self.duty_cycle = self.cube.duty_cycle
+                self.free_memory_slots = self.cube.free_memory_slots
             return {device.serial: device for device in self.cube.devices if device.serial}
         except (OSError, TimeoutError, ConnectionError) as exc:
             if self.cube is not None:
@@ -68,17 +71,7 @@ class CubeCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         async with self._io_lock:
             try:
-                result = await self.hass.async_add_executor_job(self._sync_update)
-                # Low-rate TCP-only header read; never sends a radio command.
-                self._header_poll_count += 1
-                if self._header_poll_count == 1 or self._header_poll_count % 5 == 0:
-                    try:
-                        self.duty_cycle = await self.hass.async_add_executor_job(
-                            read_cube_header, self.host, self.entry.data[CONF_PORT]
-                        )
-                    except (OSError, TimeoutError, RuntimeError, ValueError) as exc:
-                        _LOGGER.debug("MAX! Cube duty header unavailable: %s", exc)
-                return result
+                return await self.hass.async_add_executor_job(self._sync_update)
             except UpdateFailed:
                 # Discovery is a recovery path for DHCP changes, not every poll.
                 serial = self.entry.data.get("cube_serial")
@@ -107,6 +100,27 @@ class CubeCoordinator(DataUpdateCoordinator):
             self._release_connection()
         if result is False:
             raise HomeAssistantError("Cube did not confirm the command")
+
+    def device_status(self, serial):
+        """Status bits of the Cube's L: response for one device, or None."""
+        device = (self.data or {}).get(serial)
+        if device is None or self.cube is None or not hasattr(self.cube, "status_of"):
+            return None
+        return self.cube.status_of(device)
+
+    def device_label(self, serial):
+        device = (self.data or {}).get(serial)
+        if device is None:
+            return serial
+        room = self.cube.room_by_id(device.room_id) if self.cube is not None else None
+        return f"{room.name} {device.name}" if room else (device.name or serial)
+
+    def _ensure_radio_budget(self):
+        if self.duty_cycle is not None and self.duty_cycle >= RADIO_DUTY_LIMIT:
+            raise HomeAssistantError(
+                f"Funkauslastung des Cubes liegt bei {self.duty_cycle} %. "
+                "Bitte warten, bis sie gesunken ist, und dann erneut versuchen."
+            )
 
     def _rf_address(self, serial):
         dev = self.data[serial]
@@ -198,6 +212,56 @@ class CubeCoordinator(DataUpdateCoordinator):
             self._apply_command_status(status)
             if status is not None and status[1]:
                 raise RuntimeError("Cube reported a command error")
+        await self.async_request_refresh()
+
+    async def async_resend_config(self, serial):
+        """Send the configuration stored in the Cube to the thermostat again.
+
+        Brings a thermostat that is out of sync back to the Cube's state, like
+        "send to device" in the MAX! software. Reads the stored configuration
+        (c:, TCP only) and sends the temperature and the valve telegram (two
+        radio commands).
+        """
+        device = (self.data or {}).get(serial)
+        if device is None or not device.is_thermostat():
+            raise HomeAssistantError("Nur für Heizkörperthermostate möglich")
+        address = self._rf_address(serial)
+        self._ensure_radio_budget()
+        host, port = self.host, self.entry.data[CONF_PORT]
+        async with self._io_lock:
+            try:
+                config = await self.hass.async_add_executor_job(fetch_config, host, port, address)
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise HomeAssistantError(f"Konfiguration konnte nicht vom Cube gelesen werden: {exc}") from exc
+            for family in ("temperature", "valve"):
+                try:
+                    status = await self.hass.async_add_executor_job(send_config, host, port, config, family)
+                except (OSError, ValueError) as exc:
+                    raise HomeAssistantError(f"Senden fehlgeschlagen ({family}): {exc}") from exc
+                self._apply_command_status(status)
+                if status is not None and status[1]:
+                    raise HomeAssistantError(
+                        f"Cube meldet einen Fehler beim Senden ({family}). "
+                        "Funkverbindung und Funkauslastung prüfen."
+                    )
+            self.parameter_cache[serial] = config
+        self.async_update_listeners()
+        await self.async_request_refresh()
+
+    async def async_wakeup(self, serial):
+        """Ask the Cube to wake one device up (z: command, one radio burst)."""
+        address = self._rf_address(serial)
+        self._ensure_radio_budget()
+        async with self._io_lock:
+            try:
+                status = await self.hass.async_add_executor_job(
+                    send_wakeup, self.host, self.entry.data[CONF_PORT], address
+                )
+            except (OSError, ValueError) as exc:
+                raise HomeAssistantError(f"Aufwecken fehlgeschlagen: {exc}") from exc
+            self._apply_command_status(status)
+            if status is not None and status[1]:
+                raise HomeAssistantError("Cube meldet einen Fehler beim Aufwecken")
         await self.async_request_refresh()
 
     async def async_migrate_core(self):

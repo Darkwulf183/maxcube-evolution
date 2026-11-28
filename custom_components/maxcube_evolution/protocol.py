@@ -197,25 +197,104 @@ def decode_status_line(line: str) -> tuple[int, bool, int] | None:
         return None
     return min(duty, 100), error != 0, slots
 
-def read_cube_header(host: str, port: int) -> int:
-    """Read H: duty without issuing any RF or configuration command."""
-    with socket.create_connection((host, port), timeout=3) as sock:
-        sock.settimeout(2)
-        data = b""
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline and len(data) < 65536:
-            try:
-                chunk = sock.recv(4096)
-            except socket.timeout:
-                break
-            if not chunk:
-                break
-            data += chunk
-            for raw in data.split(b"\n"):
-                if raw.startswith(b"H:") and raw.endswith(b"\r"):
-                    fields = raw[2:-1].decode("ascii").split(",")
-                    if len(fields) >= 6:
-                        duty = int(fields[5], 16)
-                        if 0 <= duty <= 100:
-                            return duty
-        raise RuntimeError("Cube H response did not contain a valid duty cycle")
+
+@dataclass(frozen=True)
+class DeviceStatus:
+    """Per-device status bits from the Cube's L: response.
+
+    Bit layout as in Kazakov's Get_L (MAX! Home Automation):
+    first flag byte  bit4 valid, bit3 error, bit2 answer, bit1 initialized;
+    second flag byte bit7 battery low, bit6 link error, bit5 panel locked,
+    bit4 gateway known, bit3 DST, bit0-1 mode.
+    """
+
+    valid: bool
+    error: bool
+    answered: bool
+    initialized: bool
+    battery_low: bool
+    link_error: bool
+    panel_locked: bool
+    gateway_known: bool
+    dst: bool
+    raw: str
+
+    def as_dict(self) -> dict:
+        return {
+            "valid": self.valid,
+            "error": self.error,
+            "answered": self.answered,
+            "initialized": self.initialized,
+            "battery_low": self.battery_low,
+            "link_error": self.link_error,
+            "panel_locked": self.panel_locked,
+            "gateway_known": self.gateway_known,
+            "dst": self.dst,
+            "raw_flags": self.raw,
+        }
+
+
+def decode_status_flags(first: int, second: int) -> DeviceStatus:
+    return DeviceStatus(
+        valid=bool(first & 0x10),
+        error=bool(first & 0x08),
+        answered=bool(first & 0x04),
+        initialized=bool(first & 0x02),
+        battery_low=bool(second & 0x80),
+        link_error=bool(second & 0x40),
+        panel_locked=bool(second & 0x20),
+        gateway_known=bool(second & 0x10),
+        dst=bool(second & 0x08),
+        raw=f"{first:02x}{second:02x}",
+    )
+
+
+def parse_l_status(message: str) -> dict[str, DeviceStatus]:
+    """Status bits of every device in an L: payload (base64, without "L:").
+
+    Keys are RF addresses as upper-case hex, like maxcube-api uses them.
+    Malformed trailing data is ignored, never raised.
+    """
+    try:
+        data = base64.b64decode(message.strip())
+    except ValueError:
+        return {}
+    result = {}
+    pos = 0
+    while pos < len(data):
+        length = data[pos]
+        # A submessage needs at least: address (3), unknown (1), two flag bytes.
+        if length < 6 or pos + 6 >= len(data):
+            break
+        address = data[pos + 1:pos + 4].hex().upper()
+        result[address] = decode_status_flags(data[pos + 5], data[pos + 6])
+        pos += length + 1
+    return result
+
+
+def parse_h_duty_slots(message: str) -> tuple[int, int] | None:
+    """Duty cycle (percent) and free memory slots from an H: payload."""
+    fields = message.strip().split(",")
+    if len(fields) < 7:
+        return None
+    try:
+        duty = int(fields[5], 16)
+        slots = int(fields[6], 16)
+    except ValueError:
+        return None
+    if duty < 0 or slots < 0:
+        return None
+    return min(duty, 100), slots
+
+
+def encode_wakeup(address: int, seconds: int = 30) -> bytes:
+    """Wake-up request for one device (z: command, as Kazakov's Wake_Up)."""
+    if not 0 <= address <= 0xFFFFFF or not 1 <= seconds <= 255:
+        raise ValueError("Invalid RF address or wake-up duration")
+    return f"z:{seconds},D,{address:06x}\r\n".encode("ascii")
+
+
+def send_wakeup(host: str, port: int, address: int) -> tuple[int, bool, int] | None:
+    """Send a wake-up; returns the S: status if the Cube sent one."""
+    lines = exchange(host, port, encode_wakeup(address))
+    return next((decoded for line in reversed(lines) if (decoded := decode_status_line(line)) is not None), None)

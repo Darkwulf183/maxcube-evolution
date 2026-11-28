@@ -15,7 +15,10 @@ Home-Assistant-Integration für das **eQ-3 MAX! Cube LAN Gateway** mit Heizkörp
 - **Ventilöffnung** je Heizkörperthermostat als Sensor
 - **Fensterkontakte** und **Batteriestatus** als Binärsensoren
 - **Parameter der Heizkörperthermostate** einstellbar: Komfort-, Eco-, Min-/Max-Temperatur, Offset, Fenster-offen-Temperatur und -Dauer, Boost-Dauer und -Ventilöffnung, maximale Ventilöffnung, Ventil-Offset
-- **Cube-Diagnose**: Funkauslastung (Duty Cycle), freie Speicherplätze, Befehlsfehler
+- **Cube-Diagnose**: Funkauslastung (Duty Cycle), freie Speicherplätze, Befehlsfehler, Anzahl der Geräte mit Funkproblem
+- **Funk-Diagnose je Gerät**: Funkverbindung, Fehler-Bit und Bediensperre, direkt aus den Statusdaten des Cubes
+- **Nicht synchrone Thermostate reparieren**: Konfiguration erneut senden, Gerät aufwecken
+- **Diagnose herunterladen** mit allen Statusdaten für die Fehlersuche
 - **Automatische Suche** des Cubes im Netzwerk. Ein über die Suche eingerichteter Cube wird nach einem IP-Wechsel (DHCP) wiedergefunden.
 - **Dienste** zum Neuverbinden und Neustarten des Cubes
 - **Übernahme aus der Core-Integration**: Entitäts-IDs, Automationen, Dashboards und Verlauf bleiben erhalten
@@ -63,6 +66,30 @@ Die Parameter-Entitäten eines Heizkörperthermostats sind zuerst „nicht verf�
 
 Jeder geänderte Wert ist ein Funkbefehl und zählt zur Funkauslastung des Cubes.
 
+## Funkprobleme finden und beheben
+
+Blinkt am Thermostat das Antennensymbol, hat das Gerät laut eQ-3-Anleitung die Funkverbindung verloren. Schnelles Blinken kann auch bedeuten, dass das Funkbudget (Duty Cycle) aufgebraucht ist.
+
+Der Cube meldet bei jeder Abfrage für jedes Gerät einige Statusbits. MAX! Cube Evolution zeigt sie als Diagnose-Entitäten am jeweiligen Gerät an. Dafür wird nichts zusätzlich gefunkt.
+
+| Entität | Bedeutung |
+|---|---|
+| **Funkverbindung** | Aus = der Cube meldet einen Verbindungsfehler zum Gerät. Alle Statusbits stehen in den Attributen. |
+| **Fehler gemeldet** | Allgemeines Fehler-Bit des Cubes für das Gerät |
+| **Bediensperre** | Die Tasten am Gerät sind gesperrt |
+| **Geräte mit Funkproblem** (am Cube) | Anzahl der Geräte mit Verbindungsfehler oder ohne Kopplung zum Cube („Cube nicht bekannt“). Die Namen stehen in den Attributen. |
+
+Wenn ein Heizkörperthermostat nicht mehr synchron ist:
+
+1. **Funkauslastung** am Cube prüfen. Liegt sie hoch, erst warten, bis sie gesunken ist.
+2. Am Thermostat **Aufwecken** drücken. Das ist ein Funkbefehl.
+3. **Konfiguration erneut senden** drücken. Die Integration liest die im Cube gespeicherte Konfiguration und schickt sie noch einmal an das Thermostat, wie „An Gerät senden“ in der MAX!-Software. Das sind zwei Funkbefehle.
+4. Bleibt die **Funkverbindung** gestört: Batterien prüfen, Abstand oder Störquellen zum Cube prüfen. Steht ein Gerät unter „Cube nicht bekannt“, muss es neu angelernt werden.
+
+Beide Tasten verweigern den Dienst, solange die Funkauslastung bei 80 % oder höher liegt.
+
+Für eine genauere Fehlersuche: **Einstellungen → Geräte & Dienste → MAX! Cube Evolution → ⋮ → Diagnose herunterladen**. Die Datei enthält Statusbits, Werte und geladene Konfigurationen aller Geräte. IP-Adresse und Cube-Seriennummer sind darin unkenntlich gemacht.
+
 ## Umstieg von der Core-Integration `maxcube`
 
 Die Core-Integration wird per YAML eingerichtet. Ihre Entitäten bleiben nach dem Entfernen als verwaiste Einträge stehen und blockieren die Entitäts-IDs. MAX! Cube Evolution kann sie übernehmen.
@@ -87,7 +114,7 @@ Beide Dienste haben das optionale Feld `entry_id`. Ohne Angabe gilt der Dienst f
 
 ## Funkauslastung (Duty Cycle)
 
-Der Cube darf nur begrenzt funken. Erreicht die Funkauslastung **100 %**, sendet er etwa eine Stunde lang nichts mehr. Die Integration fragt den Cube nur über das Netzwerk ab und sendet Funkbefehle nur, wenn du etwas änderst. Den Sensor **Funkauslastung** im Blick behalten, besonders beim Ändern vieler Parameter.
+Der Cube darf nur begrenzt funken. Erreicht die Funkauslastung **100 %**, sendet er etwa eine Stunde lang nichts mehr. Die Integration fragt den Cube nur über das Netzwerk ab und sendet Funkbefehle nur, wenn du etwas änderst oder eine Taste drückst. Funkauslastung und freie Speicherplätze werden bei jeder Abfrage aktualisiert. Den Sensor **Funkauslastung** im Blick behalten, besonders beim Ändern vieler Parameter.
 
 ## Fehlerbehebung
 
@@ -95,7 +122,8 @@ Der Cube darf nur begrenzt funken. Erreicht die Funkauslastung **100 %**, sendet
 - **„Keine Verbindung zum Cube möglich“:** Läuft noch die MAX!-Software, MAX! Home Automation oder die Core-Integration `maxcube`? Diese beenden.
 - **Parameter „nicht verfügbar“:** Zuerst **Konfiguration laden** drücken.
 - **„Die Core-Integration maxcube ist noch aktiv“:** `maxcube:` aus der `configuration.yaml` entfernen und neu starten.
-- **„Cube reported a command error“:** Meist ist die Funkauslastung zu hoch. Etwas warten und erneut versuchen.
+- **„Cube reported a command error“ / „Cube meldet einen Fehler“:** Meist ist die Funkauslastung zu hoch oder die Funkverbindung zum Gerät gestört. Etwas warten und erneut versuchen.
+- **Antennensymbol am Thermostat blinkt:** siehe [Funkprobleme finden und beheben](#funkprobleme-finden-und-beheben).
 - Weitere Details stehen im Protokoll unter **Einstellungen → System → Protokolle**, Suchbegriffe `maxcube_evolution` und `maxcube`.
 
 ## Deinstallieren
