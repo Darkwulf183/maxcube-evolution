@@ -59,6 +59,11 @@ class CubeCoordinator(DataUpdateCoordinator):
         self._last_auto_reboot_mono = None
         self._clock_check_pending = False
 
+    @property
+    def core_migrated_at(self):
+        """When the core entities were taken over (ISO time), or None."""
+        return self.entry.data.get("core_migrated_at")
+
     # --- reboot watchdog ----------------------------------------------------
     @property
     def auto_reboot_enabled(self):
@@ -594,10 +599,21 @@ class CubeCoordinator(DataUpdateCoordinator):
         await self.async_request_refresh()
 
     async def async_migrate_core(self):
-        """Take over orphaned entities of the core integration "maxcube"."""
+        """Take over orphaned entities of the core integration "maxcube" (once)."""
+        if self.core_migrated_at:
+            raise HomeAssistantError(
+                f"Die Entitäten der Core-Integration wurden bereits am {self.core_migrated_at[:10]} übernommen."
+            )
         result = await async_migrate_core_entities(
             self.hass, self.entry.entry_id, set(self.data or {})
         )
+        if result.migrated:
+            self.hass.config_entries.async_update_entry(
+                self.entry,
+                data={**self.entry.data, "core_migrated_at": dt_util.now().isoformat(),
+                      "core_migrated_count": len(result.migrated)},
+            )
+            self.async_update_listeners()
         persistent_notification.async_create(
             self.hass,
             format_result(result),

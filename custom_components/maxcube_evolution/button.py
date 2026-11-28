@@ -148,8 +148,9 @@ class RebootButton(CubeHubEntity, ButtonEntity):
 class MigrateCoreButton(CubeHubEntity, ButtonEntity):
     """Take over entity IDs of the legacy core integration "maxcube".
 
-    Only edits the entity registry; nothing is sent to the Cube. Safe to press
-    repeatedly: entities that were already taken over are no longer found.
+    Only edits the entity registry; nothing is sent to the Cube. Usable once:
+    after a run that took over entities the button becomes unavailable. A run
+    that found nothing leaves it usable.
     """
 
     _attr_entity_category = EntityCategory.CONFIG
@@ -162,8 +163,17 @@ class MigrateCoreButton(CubeHubEntity, ButtonEntity):
 
     @property
     def available(self):
-        # Registry-only action: usable even while the Cube is unreachable.
-        return True
+        # Registry-only action: usable even while the Cube is unreachable,
+        # but only until it has taken over entities once.
+        return not self.coordinator.core_migrated_at
+
+    @property
+    def extra_state_attributes(self):
+        co = self.coordinator
+        return {
+            "uebernommen_am": co.core_migrated_at,
+            "uebernommene_entitaeten": co.entry.data.get("core_migrated_count"),
+        }
 
     async def async_press(self):
         await self.coordinator.async_migrate_core()

@@ -178,7 +178,7 @@ Die Core-Integration wird per YAML eingerichtet. Ihre Entitäten bleiben nach de
 
 Danach heißen die Entitäten wieder wie vorher, z. B. `climate.bad_thermostat`. Automationen, Dashboards und der Verlauf funktionieren weiter. Name, Symbol, Bereich, Aliase, Labels, Kategorien und „ausgeblendet“ der alten Entität werden übernommen. Eine Benachrichtigung zeigt, was übernommen und was übersprungen wurde.
 
-Übernommen werden Klima-Entitäten, Fensterkontakte und Batteriesensoren. Die Taste ändert nur die Entitäts-Registry von Home Assistant und sendet nichts an den Cube. Mehrmals drücken schadet nicht. Ein Backup vorher ist trotzdem empfehlenswert.
+Übernommen werden Klima-Entitäten, Fensterkontakte und Batteriesensoren. Die Taste ändert nur die Entitäts-Registry von Home Assistant und sendet nichts an den Cube. Sie lässt sich **einmal** nutzen: Sobald sie Entitäten übernommen hat, ist sie gesperrt; ihre Attribute zeigen, wann und wie viele übernommen wurden. Findet sie nichts, bleibt sie frei. Ein Backup vorher ist trotzdem empfehlenswert.
 
 ## Dienste
 

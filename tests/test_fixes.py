@@ -407,3 +407,35 @@ sw_a = AutoRebootSwitch(co_w)
 assert sw_a.is_on is True and sw_a.extra_state_attributes["automatische_neustarts"] == 1
 print("ok: auto reboot switch")
 print("ALL OK")
+
+
+# Core migration is a one-time action once it has taken something over.
+from custom_components.maxcube_evolution.migration import MigrationResult  # noqa: E402
+mod("homeassistant.components.button", ButtonEntity=object,
+    ButtonDeviceClass=types.SimpleNamespace(RESTART="restart"))
+from custom_components.maxcube_evolution.button import MigrateCoreButton  # noqa: E402
+
+runs = []
+
+
+async def fake_migrate(hass, entry_id, known):
+    runs.append(entry_id)
+    return MigrationResult(migrated=[("climate.a", "climate.b")]) if len(runs) > 1 else MigrationResult()
+
+integ.async_migrate_core_entities = fake_migrate
+entry_c = types.SimpleNamespace(data={"host": "1.2.3.4", "port": 62910}, options={}, entry_id="EC")
+co_c = integ.CubeCoordinator(WatchHass(), entry_c)
+btn = MigrateCoreButton(co_c)
+asyncio.run(co_c.async_migrate_core())
+assert btn.available and co_c.core_migrated_at is None, "nothing found: button stays usable"
+asyncio.run(co_c.async_migrate_core())
+assert co_c.core_migrated_at and entry_c.data["core_migrated_count"] == 1
+assert not btn.available, "button disabled after a successful takeover"
+try:
+    asyncio.run(co_c.async_migrate_core())
+    raise AssertionError("a second takeover must be refused")
+except HomeAssistantError as exc:
+    assert "bereits" in str(exc)
+assert len(runs) == 2
+print("ok: core takeover only once")
+print("ALL OK")
