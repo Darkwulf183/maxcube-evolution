@@ -115,9 +115,14 @@ Was die Zustände bedeuten:
 - **Keine Daten:** Der Cube hat seit seinem letzten Start nichts von dem Gerät gehört (in der MAX!-Software das Fragezeichen). Thermostate melden sich nach einem Neustart meist innerhalb weniger Minuten wieder. Fensterkontakte melden sich erst, wenn das Fenster einmal geöffnet oder geschlossen wird.
 - **Meldet sich nicht:** Bleibt ein Thermostat länger als **1 Stunde** oder ein Fensterkontakt länger als **24 Stunden** ohne Daten, steht er unter **Störungen** (Batterie leer oder Funkweg gestört).
 
-#### Raumsperre bei Fensterkontakt ohne Daten
+#### Raumsperre bei offenem Fenster oder Fensterkontakt ohne Daten
 
-Wie die Original-MAX!-Software sperrt Evolution einen Raum für Temperatur, Modus, Boost und Urlaubsmodus, solange sich ein Fensterkontakt des Raums seit dem letzten Start des Cubes nicht gemeldet hat. Dann ist unklar, ob das Fenster offen ist, und der Cube verwirft solche Befehle ohnehin. Die Klima-Entitäten zeigen das mit den Attributen `raum_gesperrt` und `sperrgrund`. **Abhilfe:** Fenster einmal öffnen und schließen, dann meldet sich der Kontakt und der Raum ist frei.
+Wie die Original-MAX!-Software sperrt Evolution einen Raum für Temperatur, Modus, Boost und Urlaubsmodus,
+
+- solange dort ein **Fenster offen** ist, oder
+- solange sich ein **Fensterkontakt** des Raums seit dem letzten Start des Cubes **nicht gemeldet** hat (dann ist unklar, ob das Fenster offen ist).
+
+Der Cube verwirft solche Befehle sonst und baut dabei die Verbindung neu auf. Die Klima-Entitäten zeigen die Sperre mit den Attributen `raum_gesperrt` und `sperrgrund`. **Abhilfe:** Fenster schließen bzw. einmal öffnen und schließen, dann ist der Raum frei. Automationen, die Temperaturen setzen, sollten das berücksichtigen (z. B. Bedingung „Fenster geschlossen“), sonst melden sie einen Fehler.
 
 ### Am Cube
 

@@ -540,3 +540,19 @@ co_l.status_since["KEQ0000077"] = ("keine_daten", integ.dt_util.now() - _dt2.tim
 assert len(co_l.silent_devices()) == 2
 print("ok: silent thermostat after 1 h, silent window contact after 24 h")
 print("ALL OK")
+
+
+# An open window locks the room too (MAX! software: roomHasOpenWindows).
+co_l.cube.status_of = lambda d: _flags(0x12, 0x10)
+co_l.data["KEQ0000077"].is_open = True
+reason = co_l.room_lock_reason("KEQ0000001")
+assert reason and reason.startswith("Fenster offen: Bad Fenster"), reason
+try:
+    asyncio.run(co_l.async_boost("KEQ0000001"))
+    raise AssertionError("open window must lock the room")
+except HomeAssistantError as exc:
+    assert "Fenster offen" in str(exc)
+co_l.data["KEQ0000077"].is_open = False
+assert co_l.room_lock_reason("KEQ0000001") is None
+print("ok: open window locks the room until it is closed")
+print("ALL OK")

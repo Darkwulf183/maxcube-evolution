@@ -488,34 +488,43 @@ class CubeCoordinator(DataUpdateCoordinator):
     def room_lock_reason(self, serial):
         """Why the room of `serial` is locked for temperature commands, or None.
 
-        Like the eQ-3 MAX! software: while a window contact of the room has not
-        reported since the Cube started, it is unknown whether the window is
-        open, so temperature, mode, boost and vacation commands are not sent.
+        Like the eQ-3 MAX! software (roomHasOpenWindows /
+        roomHasNotInitializedWindows): while a window of the room is open, or a
+        window contact has not reported since the Cube started (unknown whether
+        it is open), temperature, mode, boost and vacation commands are not sent.
         """
         device = (self.data or {}).get(serial)
         room_id = getattr(device, "room_id", None)
         if room_id is None or self.cube is None:
             return None
-        silent = [
-            self.device_label(other_serial)
-            for other_serial, other in (self.data or {}).items()
-            if getattr(other, "room_id", None) == room_id
-            and callable(getattr(other, "is_windowshutter", None)) and other.is_windowshutter()
-            and self.status_category(other_serial) == STATUS_NO_DATA
-        ]
-        if not silent:
-            return None
-        return (
-            "Fensterkontakt ohne Daten seit dem Cube-Neustart: " + ", ".join(silent)
-            + ". Fenster einmal öffnen und schließen, dann ist der Raum wieder frei."
-        )
+        silent, open_windows = [], []
+        for other_serial, other in (self.data or {}).items():
+            if getattr(other, "room_id", None) != room_id:
+                continue
+            if not (callable(getattr(other, "is_windowshutter", None)) and other.is_windowshutter()):
+                continue
+            if self.status_category(other_serial) == STATUS_NO_DATA:
+                silent.append(self.device_label(other_serial))
+            elif getattr(other, "is_open", False):
+                open_windows.append(self.device_label(other_serial))
+        if open_windows:
+            return (
+                "Fenster offen: " + ", ".join(open_windows)
+                + ". Nach dem Schließen ist der Raum wieder frei."
+            )
+        if silent:
+            return (
+                "Fensterkontakt ohne Daten seit dem Cube-Neustart: " + ", ".join(silent)
+                + ". Fenster einmal öffnen und schließen, dann ist der Raum wieder frei."
+            )
+        return None
 
     def _ensure_room_free(self, serial, what):
         reason = self.room_lock_reason(serial)
         if reason:
             raise HomeAssistantError(
                 f"„{what}“ für {self.device_label(serial)} nicht gesendet: Raum gesperrt wie in der "
-                f"MAX!-Software, weil unklar ist, ob ein Fenster offen ist. {reason}"
+                f"MAX!-Software. {reason}"
             )
 
     def _room_devices_without_data(self, serial):
