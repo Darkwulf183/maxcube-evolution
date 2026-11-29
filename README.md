@@ -27,6 +27,7 @@ Home-Assistant-Integration für das **eQ-3 MAX! Cube LAN Gateway** mit Heizkörp
 - **Automatische Suche** des Cubes im Netzwerk. Ein über die Suche eingerichteter Cube wird nach einem IP-Wechsel (DHCP) wiedergefunden, und die neue Adresse wird gespeichert.
 - **Tasten am Cube:** Neustart, Uhrzeit setzen, Fehler zurücksetzen; dazu Dienste zum Neuverbinden und Neustarten
 - **Wochenprogramm grafisch bearbeiten:** eigene Seite in der Seitenleiste und Dashboard-Karte, Blöcke mit der Maus ziehen (5 Minuten genau) oder per Schieberegler, schonende Übertragung über eine Warteschlange
+- **Sicherung und Wiederherstellung pro Gerät:** automatische Sicherung aller Parameter, Wochenprogramme, Räume und Namen ohne Funkverkehr; sehr langsame, geprüfte Wiederherstellung gegen „Cube-Alzheimer“
 - **Automatischer Neustart:** startet den Cube per UDP neu, wenn er eine einstellbare Zeit nicht erreichbar war
 - **Wartungsmodus:** Home Assistant vermittelt die MAX!-Software zum Cube, damit beide gleichzeitig laufen können (z. B. zum Anlernen)
 - **Übernahme aus der Core-Integration**: Entitäts-IDs, Automationen, Dashboards und Verlauf bleiben erhalten
@@ -99,7 +100,7 @@ Die Thermostate speichern ihr Wochenprogramm selbst und heizen im Automatikmodus
 
 ### Bedienen
 
-- **Seitenleiste → MAX! Wochenprogramm:** alle Räume als Reiter, je Raum eine Wochenansicht wie bei der Fritz!Box.
+- **Seitenleiste → MAX! Cube → Wochenprogramm:** alle Räume als Reiter, je Raum eine Wochenansicht wie bei der Fritz!Box.
   - **Ziehen:** die Grenze zwischen zwei Blöcken mit der Maus (oder dem Finger) verschieben, in 5-Minuten-Schritten.
   - **Klick auf einen Block:** Von/Bis und Temperatur (0,5 °C genau) einstellen oder den Block löschen.
   - **Doppelklick** (Handy: lange drücken): Block an dieser Stelle teilen.
@@ -127,6 +128,34 @@ Jeder geänderte Tag braucht zwei Funkbefehle für den ganzen Raum. Viele Befehl
 - die Warteschlange übersteht einen Neustart von Home Assistant.
 
 Ein einzelner Raum ist meist in wenigen Minuten übertragen, ein komplett neues Haus kann mehrere Stunden dauern. Im Editor zeigt jeder Tag „wartet“ oder „wird gesendet“; der Sensor **Wochenprogramm ausstehend** zeigt die offenen Tage mit Restzeit.
+
+## Sicherung und Wiederherstellung
+
+Seitenleiste → **MAX! Cube** → **Sicherung**.
+
+### Sichern
+
+Gesichert wird **pro Gerät**: alle Parameter (Komfort, Eco, Min/Max, Offset, Fenster-offen, Boost, Entkalkung, Ventil) und das Wochenprogramm, dazu Räume und Gerätenamen. Die Daten stammen aus dem, was der Cube ohnehin schickt; eine Sicherung kostet **keinen Funkbefehl**.
+
+- **Automatisch** nach jeder Änderung (bei mehreren Änderungen hintereinander einmal, wenn es ruhig ist). Ein unveränderter Stand wird täglich als „bestätigt“ vermerkt statt erneut gespeichert.
+- **Jetzt sichern** legt eine Sicherung von Hand an. Mit ★ markierte Sicherungen bleiben dauerhaft, von den automatischen die letzten 30.
+- **Herunterladen** speichert eine Sicherung als JSON-Datei, **Sicherung hochladen** liest sie wieder ein (z. B. nach einer Neuinstallation von Home Assistant).
+- **Schutz bei Cube-Alzheimer:** Meldet der Cube plötzlich weniger Geräte als die letzte Sicherung, werden automatische Sicherungen angehalten, damit die gute Sicherung nicht überschrieben wird, und eine Benachrichtigung erscheint. Wurden Geräte absichtlich entfernt, „Jetzt sichern“ drücken.
+
+### Wiederherstellen
+
+**Wiederherstellen …** zeigt zuerst pro Gerät, was sich gegenüber dem Cube unterscheidet (Sicherung ↔ Cube jetzt). Geräte lassen sich abwählen. Gesendet werden **nur die Unterschiede**, und zwar absichtlich **sehr langsam**:
+
+- immer nur **ein Befehl**, danach Warten auf das OK des Cubes,
+- **30–60 Sekunden Pause** zwischen zwei Befehlen,
+- nur solange die **Funkauslastung unter 30 %** liegt,
+- jedes Gerät wird danach **nachgelesen** (nur Netzwerk, kein Funk); was nicht angekommen ist, wird wiederholt,
+- **Stopp bei Warnzeichen:** Cube meldet weniger Geräte, verwirft wiederholt Befehle, kein freier Speicher, länger nicht erreichbar, oder ein Gerät übernimmt eine Einstellung auch nach 3 Versuchen nicht. **Fortsetzen** macht dort weiter, wo es aufgehört hat. Auch nach einem Neustart von Home Assistant geht es weiter.
+- Vorher wird der jetzige Stand automatisch gesichert („vor Wiederherstellung“).
+
+Während der Wiederherstellung zeigt eine große rote Meldung die **geschätzte Restzeit** und den Grund für das langsame Tempo: Viele Funkbefehle kurz hintereinander gelten im Forum als Auslöser für „Cube-Alzheimer“, eine schnelle Wiederherstellung kann den Cube gleich wieder abstürzen lassen. Ein komplettes Haus kann viele Stunden dauern. Wochenprogramme aus dem Editor warten so lange.
+
+**Raum- und Gerätenamen** werden nur auf ausdrücklichen Knopfdruck zurückgeschrieben (nur Netzwerk, kein Funk) und nur, wenn im Cube dieselben Geräte angelernt sind wie in der Sicherung. Hat der Cube Geräte ganz vergessen, müssen sie zuerst mit der MAX!-Software (über den **Wartungsmodus**) neu angelernt werden; danach spielt die Wiederherstellung die Einstellungen zurück.
 
 ## Funkprobleme finden und beheben
 

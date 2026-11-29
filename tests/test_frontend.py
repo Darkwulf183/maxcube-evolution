@@ -34,6 +34,13 @@ def async_response(func):
 
 mod("homeassistant")
 mod("homeassistant.core", HomeAssistant=object, callback=lambda f: f)
+
+
+class HomeAssistantError(Exception):
+    pass
+
+
+mod("homeassistant.exceptions", HomeAssistantError=HomeAssistantError)
 ws = mod("homeassistant.components.websocket_api", websocket_command=websocket_command,
          async_response=async_response,
          async_register_command=lambda hass, cmd: registered.append(cmd))
@@ -78,12 +85,34 @@ class Queue:
 WD = [(360, 17.0), (540, 21.0), (1440, 17.0)]
 
 
+class Backups:
+    job = None
+    suspicious = None
+    backups = []
+
+    def status(self):
+        return None
+
+    def backup_now(self):
+        raise HomeAssistantError("Noch keine vollständigen Daten vom Cube. Bitte kurz warten.")
+
+    def get(self, backup_id):
+        raise HomeAssistantError("Sicherung nicht gefunden")
+
+    def pause(self):
+        self.paused = True
+
+    async def async_write_metadata(self, backup_id):
+        self.written = backup_id
+
+
 class Co:
     def __init__(self):
         self.entry = types.SimpleNamespace(entry_id="E1", title="MAX! Cube")
         self.program_queue = Queue()
         self.duty_cycle = 4
         self.relay_active = False
+        self.backups = Backups()
 
     def rooms_overview(self):
         return [{"id": 3, "name": "Küche", "program": {}, "pending": {}, "locked": None}]
@@ -106,7 +135,7 @@ class Conn:
 hass = types.SimpleNamespace(data={"maxcube_evolution": {"E1": Co()}})
 asyncio.run(frontend.async_setup_frontend(hass))
 asyncio.run(frontend.async_setup_frontend(hass))
-assert len(registered) == 3 and len(panels) == 1 and len(extra_js) == 1, (registered, panels, extra_js)
+assert len(registered) == 3 + len(frontend.BACKUP_COMMANDS) and len(panels) == 1 and len(extra_js) == 1, (registered, panels, extra_js)
 assert panels[0]["frontend_url_path"] == "maxcube-wochenprogramm" and panels[0]["webcomponent_name"] == "maxcube-week-panel"
 assert extra_js[0].startswith("/maxcube_evolution/maxcube-week.js?v=")
 assert (pathlib.Path(PKG) / "custom_components/maxcube_evolution/www/maxcube-week.js").is_file()
@@ -131,3 +160,19 @@ frontend.ws_cancel(hass, c, {"id": 4, "room_id": 3})
 assert c.results[0]["removed"] == 1
 print("ok: get, set (only changed days, validation error), cancel")
 print("ALL OK")
+
+# Backup commands: state with every answer, HA errors as readable messages.
+cmds = {cmd.schema["type"]: cmd for cmd in frontend.BACKUP_COMMANDS}
+assert {"maxcube_evolution/backup/list", "maxcube_evolution/restore/start",
+        "maxcube_evolution/backup/write_metadata", "maxcube_evolution/backup/import"} <= set(cmds)
+c = Conn()
+cmds["maxcube_evolution/backup/list"](hass, c, {"id": 5})
+assert c.results[0]["state"]["backups"] == [] and c.results[0]["state"]["restore"] is None
+cmds["maxcube_evolution/backup/create"](hass, c, {"id": 6})
+assert c.errors[-1] == ("failed", "Noch keine vollständigen Daten vom Cube. Bitte kurz warten.")
+cmds["maxcube_evolution/restore/pause"](hass, c, {"id": 7})
+assert hass.data["maxcube_evolution"]["E1"].backups.paused and "state" in c.results[-1]
+cmds["maxcube_evolution/backup/write_metadata"](hass, c, {"id": 8, "backup_id": "B1"})
+assert hass.data["maxcube_evolution"]["E1"].backups.written == "B1"
+assert panels[0]["sidebar_title"] == "MAX! Cube"
+print("ok: backup websocket commands")

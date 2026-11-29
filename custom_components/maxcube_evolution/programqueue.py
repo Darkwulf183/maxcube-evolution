@@ -167,6 +167,8 @@ class ProgramQueue:
         co = self.coordinator
         if not self.items or co.relay_active:
             return False
+        if getattr(co, "backups", None) is not None and co.backups.running:
+            return False  # one sender at a time: the restore has priority
         if self.last_sent is not None and time.monotonic() - self.last_sent < MIN_GAP_SECONDS:
             return False
         if co.duty_cycle is not None and co.duty_cycle >= PROGRAM_DUTY_LIMIT:

@@ -11,7 +11,7 @@ from .protocol import (
     decode_c_line, decode_status_line, encode_boost, encode_config, encode_wakeup,
     RESET_ERROR, STATUS_NO_DATA, classify_status, encode_display,
     encode_set_time, encode_vacation, fetch_config, send_boost, send_config,
-    send_telegram, send_wakeup,
+    exchange, send_telegram, send_wakeup,
 )
 from homeassistant.util import dt as dt_util
 from .cube import EvolutionCube
@@ -69,6 +69,8 @@ class CubeCoordinator(DataUpdateCoordinator):
         # Week programs: queue of days to send and days already sent.
         self.program_queue = None
         self.sent_programs = {}
+        # Backups and the slow restore (restore.BackupManager).
+        self.backups = None
         # Maintenance mode: Home Assistant relays the MAX! software to the Cube.
         self.relay = None
         self.relay_active = False
@@ -297,6 +299,21 @@ class CubeCoordinator(DataUpdateCoordinator):
             raise RuntimeError("No complete thermostat configuration returned by Cube")
         return fetch_config(self.host, self.entry.data[CONF_PORT], address)
 
+    def _io_read_config(self, address):
+        """Fresh C: data of one device into cube.config_raw (executor, TCP only)."""
+        cube = self.cube
+        if cube is None:
+            raise HomeAssistantError("Cube nicht verbunden")
+        if getattr(cube, "command_supported", False):
+            if cube.read_config(address) is None:
+                raise HomeAssistantError("Der Cube hat keine Konfiguration geliefert")
+            return
+        lines = exchange(self.host, self.entry.data[CONF_PORT], f"c:{address:06x}\r\n".encode("ascii"), address)
+        line = next((l for l in lines if l.lower().startswith(f"c:{address:06x},")), None)
+        if line is None:
+            raise HomeAssistantError("Der Cube hat keine Konfiguration geliefert")
+        cube.parse_c_message(line[2:])
+
     def _io_send_config(self, config, family):
         cube = self.cube
         if cube is not None and getattr(cube, "command_supported", False):
@@ -356,6 +373,11 @@ class CubeCoordinator(DataUpdateCoordinator):
             await self._maybe_auto_reboot()
             raise
         self._note_success()
+        if self.backups is not None:
+            try:
+                self.backups.check_auto()
+            except Exception:  # noqa: BLE001 - a backup must never break the update
+                _LOGGER.exception("Automatische Sicherung fehlgeschlagen")
         return result
 
     async def _poll(self):
@@ -987,6 +1009,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.program_queue = ProgramQueue(coordinator)
     await coordinator.program_queue.async_load()
     coordinator.program_queue.start()
+    from .restore import BackupManager
+    coordinator.backups = BackupManager(coordinator)
+    await coordinator.backups.async_load()
+    coordinator.backups.start()
     if getattr(hass, "http", None) is not None:
         from .frontend import async_setup_frontend
         await async_setup_frontend(hass)
@@ -1021,6 +1047,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await coordinator.async_set_maintenance(False)
         if coordinator.program_queue is not None:
             await coordinator.program_queue.stop()
+        if coordinator.backups is not None:
+            await coordinator.backups.stop()
         if coordinator.cube:
             await hass.async_add_executor_job(coordinator.cube.disconnect)
         if not hass.data[DOMAIN]:

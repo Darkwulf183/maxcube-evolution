@@ -462,6 +462,280 @@
     .modes button.on { background: var(--secondary-background-color, #eee); }
   `;
 
+
+  /* ------------------------------------------------------------------ */
+  /* Backup and restore                                                  */
+  /* ------------------------------------------------------------------ */
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmtDate = (iso) => {
+    if (!iso) return "–";
+    const d = new Date(iso);
+    return isNaN(d) ? esc(iso) : d.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+  };
+  const STEP_ICON = { "wartet": "○", "wird gesendet": "◔", "gesendet": "◑", "fertig": "●", "fehler": "✕" };
+
+  const BACKUP_STYLE = `
+    .red { background: #c62828; color: #fff; border-radius: 12px; padding: 16px 18px; margin: 0 0 16px; }
+    .red h2 { color: #fff; font-size: 20px; margin: 0 0 6px; }
+    .red .eta { font-size: 30px; font-weight: 700; margin: 6px 0; }
+    .red p { margin: 8px 0; line-height: 1.45; }
+    .red button { background: #fff; color: #c62828; border-color: #fff; font-weight: 600; }
+    .red details { margin-top: 8px; font-size: 13px; }
+    .red summary { cursor: pointer; }
+    .progress { height: 10px; background: rgba(255,255,255,.3); border-radius: 5px; overflow: hidden; margin: 8px 0; }
+    .progress i { display: block; height: 100%; background: #fff; }
+    .green { background: rgba(67,160,71,.15); border: 1px solid var(--success-color, #43a047); border-radius: 12px; padding: 12px 14px; margin: 0 0 16px; }
+    .grey { background: var(--secondary-background-color, #eee); border-radius: 12px; padding: 12px 14px; margin: 0 0 16px; }
+    .orange { background: rgba(255,152,0,.15); border: 1px solid var(--warning-color, #ff9800); border-radius: 12px; padding: 12px 14px; margin: 0 0 16px; }
+    .bar2 { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }
+    button { font: inherit; font-size: 13px; border: 1px solid var(--divider-color, #ccc); background: var(--card-background-color, #fff); color: var(--primary-text-color, #212121); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+    button.primary { background: var(--primary-color, #03a9f4); border-color: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
+    button.danger { background: #c62828; border-color: #c62828; color: #fff; }
+    button:disabled { opacity: .45; cursor: default; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--divider-color, #e0e0e0); vertical-align: top; }
+    th { font-weight: 600; color: var(--secondary-text-color, #727272); }
+    td.act { white-space: nowrap; text-align: right; }
+    td.act button { margin-left: 4px; }
+    .star { border: none; background: none; font-size: 16px; padding: 0 4px; color: var(--warning-color, #ff9800); }
+    .hint { font-size: 12px; color: var(--secondary-text-color, #727272); margin: 4px 0 12px; line-height: 1.45; }
+    .devs { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin-top: 10px; }
+    .dev { border: 1px solid var(--divider-color, #e0e0e0); border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+    .dev h4 { margin: 0 0 2px; font-size: 14px; }
+    .dev .sub { color: var(--secondary-text-color, #727272); font-size: 12px; margin-bottom: 6px; }
+    .dev dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin: 4px 0; }
+    .dev dd { margin: 0; text-align: right; }
+    .mini { display: grid; grid-template-columns: 22px 1fr; gap: 2px 6px; align-items: center; margin-top: 6px; font-size: 11px; }
+    .mini .b { position: relative; height: 10px; border-radius: 3px; overflow: hidden; background: var(--divider-color, #e0e0e0); }
+    .mini .b i { position: absolute; top: 0; bottom: 0; }
+    .diff { font-size: 12px; margin: 4px 0 0; }
+    .diff td { padding: 3px 6px; }
+    .panelbox { border: 1px solid var(--divider-color, #e0e0e0); border-radius: 12px; padding: 12px 14px; margin: 12px 0; }
+    .panelbox h3 { margin: 0 0 8px; font-size: 15px; }
+    .sel { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--divider-color, #e0e0e0); }
+    .sel:last-child { border-bottom: none; }
+    .ok { color: var(--success-color, #43a047); }
+    .err { color: var(--error-color, #db4437); }
+    .msg { margin: 0 0 12px; font-size: 13px; }
+    @media (max-width: 640px) {
+      table.list, table.list tbody, table.list tr, table.list td { display: block; width: auto; }
+      table.list tr:first-child { display: none; }
+      table.list tr { border-bottom: 1px solid var(--divider-color, #e0e0e0); padding: 8px 0; position: relative; }
+      table.list td { border: none; padding: 2px 0; }
+      table.list td.act { text-align: left; white-space: normal; }
+      table.list td.act button { margin: 4px 4px 0 0; }
+      table.list .star { position: absolute; right: 0; top: 8px; }
+      .red .eta { font-size: 24px; }
+      .diff td, .diff th { word-break: break-word; }
+    }
+  `;
+
+  class MaxcubeBackupView extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" });
+      this.state = null;
+      this.view = null;      // {id, data} backup shown in detail
+      this.restore = null;   // {id, preview, selected:Set}
+      this.message = "";
+    }
+
+    set hass(hass) { this._hass = hass; }
+
+    activate(on) {
+      clearInterval(this.timer);
+      if (on) { this.refresh(); this.timer = setInterval(() => this.refresh(), 10000); }
+    }
+
+    disconnectedCallback() { clearInterval(this.timer); }
+
+    async call(type, extra = {}) {
+      const res = await this._hass.callWS({ type: `${DOMAIN}/${type}`, ...(this.entryId ? { entry_id: this.entryId } : {}), ...extra });
+      if (res.state) { this.state = res.state; this.entryId = res.state.entry_id; }
+      return res.result;
+    }
+
+    async refresh() {
+      try { await this.call("backup/list"); this.render(); }
+      catch (err) { this.message = `<span class="err">Fehler beim Laden: ${esc(err.message || err)}</span>`; this.render(); }
+    }
+
+    async act(fn, okText) {
+      try {
+        const r = await fn();
+        if (okText) this.message = `<span class="ok">${okText}</span>`;
+        this.render();
+        return r;
+      } catch (err) {
+        this.message = `<span class="err">${esc(err.message || err)}</span>`;
+        this.render();
+        return undefined;
+      }
+    }
+
+    restoreBanner(r) {
+      if (!r) return "";
+      const pct = r.total ? Math.round((r.done / r.total) * 100) : 0;
+      const steps = r.steps.map((s) => `<div>${STEP_ICON[s.status] || "○"} ${esc(s.label)} – ${esc(s.title)}: ${esc(s.status)}${s.attempts ? ` (Versuch ${s.attempts + 1})` : ""}${s.error ? ` · ${esc(s.error)}` : ""}</div>`).join("");
+      const log = r.log.map((l) => `<div>${esc(l)}</div>`).join("");
+      if (r.state === "läuft" || r.state === "pausiert") {
+        const paused = r.state === "pausiert";
+        return `<div class="red">
+          <h2>${paused ? "Wiederherstellung angehalten" : "Wiederherstellung läuft – absichtlich sehr langsam"}</h2>
+          ${paused ? `<p><b>${esc(r.pause_reason)}</b></p>` : `<div class="eta">Noch ${esc(fmtDuration(r.eta_seconds))}</div>`}
+          <div class="progress"><i style="width:${pct}%"></i></div>
+          <div>${r.done} von ${r.total} Schritten erledigt und geprüft${r.failed ? ` · ${r.failed} fehlgeschlagen` : ""} · Sicherung vom ${fmtDate(r.backup_created)}</div>
+          ${!paused && r.waiting ? `<p>Gerade: ${esc(r.waiting)}</p>` : ""}
+          <p>${esc(r.reason)}</p>
+          <div class="bar2">${paused ? `<button data-a="resume">Fortsetzen</button>` : `<button data-a="pause">Anhalten</button>`}<button data-a="cancel">Abbrechen</button></div>
+          <details><summary>Schritte</summary>${steps}</details>
+          <details><summary>Protokoll</summary>${log}</details>
+        </div>`;
+      }
+      const done = r.state === "fertig";
+      return `<div class="${done ? "green" : "grey"}"><b>${done ? "Wiederherstellung abgeschlossen" : "Wiederherstellung abgebrochen"}</b> · ${r.done} von ${r.total} Schritten erledigt · ${fmtDate(r.finished)}
+        <div class="bar2" style="margin-top:8px"><button data-a="dismiss">Schließen</button></div>
+        <details><summary>Protokoll</summary>${log}</details></div>`;
+    }
+
+    viewBox() {
+      if (!this.view) return "";
+      const { summary, devices } = this.view.data;
+      const cards = devices.map((d) => {
+        const params = d.parameters ? `<dl>${Object.entries(d.parameters).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : "";
+        const prog = d.program ? `<div class="mini">${DAYS.map((day) => `<span>${DAY_LABEL[day]}</span><div class="b">${(() => {
+          let from = 0;
+          return d.program[day].map((b) => { const html = `<i style="left:${(from / DAY_END) * 100}%;width:${((b.until - from) / DAY_END) * 100}%;background:${tempColor(b.temp)}" title="${hhmm(from)}–${hhmm(b.until)} ${fmtT(b.temp)}"></i>`; from = b.until; return html; }).join("");
+        })()}</div>`).join("")}</div>` : "";
+        return `<div class="dev"><h4>${esc(d.name)}</h4><div class="sub">${esc(d.type)} · ${esc(d.room)} · ${esc(d.serial)} · ${esc(d.address)}</div>${params}${prog}</div>`;
+      }).join("");
+      return `<div class="panelbox"><h3>Sicherung vom ${fmtDate(summary.created)} (${esc(summary.reason)})</h3>
+        <div class="hint">${summary.rooms} Räume, ${summary.devices} Geräte, davon ${summary.thermostats} Thermostate.</div>
+        <div class="bar2"><button data-a="close-view">Schließen</button></div><div class="devs">${cards}</div></div>`;
+    }
+
+    restoreBox() {
+      if (!this.restore) return "";
+      const { preview, selected, id } = this.restore;
+      if (!preview) return `<div class="panelbox"><h3>Wiederherstellung vorbereiten …</h3></div>`;
+      const rows = preview.devices.map((d) => {
+        const has = d.differences.length > 0;
+        const diff = has ? `<table class="diff"><tr><th>Einstellung</th><th>Sicherung</th><th>Cube jetzt</th></tr>${d.differences.map((x) => `<tr><td>${esc(x.field)}</td><td>${esc(x.backup)}</td><td>${esc(x.cube)}</td></tr>`).join("")}</table>`
+          : `<div class="hint">${esc(d.note || "Stimmt mit der Sicherung überein.")}</div>`;
+        return `<div class="sel"><input type="checkbox" data-addr="${esc(d.address)}" ${selected.has(d.address) ? "checked" : ""} ${has ? "" : "disabled"}>
+          <div style="flex:1"><b>${esc(d.label)}</b> <span class="hint">${esc(d.type)}</span>${diff}</div></div>`;
+      }).join("");
+      const meta = preview.metadata_differs
+        ? `<div class="panelbox"><h3>Raum- und Gerätenamen</h3><div class="hint">${esc(preview.metadata_note)}</div>
+            <button data-a="meta" ${preview.metadata_writable ? "" : "disabled"}>Namen und Räume zurückschreiben</button></div>` : "";
+      const n = preview.steps.length;
+      return `<div class="panelbox"><h3>Wiederherstellen: Sicherung vom ${fmtDate((this.state.backups.find((b) => b.id === id) || {}).created)}</h3>
+        <div class="hint">Nur Unterschiede werden gesendet. Haken entfernen, um ein Gerät auszulassen. Vorher wird der jetzige Stand automatisch gesichert.</div>
+        ${rows}
+        <div class="red" style="margin-top:12px"><h2>${n ? `${n} Schritte, ${preview.telegrams} Funkbefehle: dauert ${esc(fmtDuration(preview.eta_seconds))}` : "Nichts zu tun"}</h2>
+          <p>${esc(this.state.restore ? this.state.restore.reason : SLOW_TEXT)}</p>
+          <div class="bar2"><button data-a="start" ${n && !(this.state.restore && ["läuft", "pausiert"].includes(this.state.restore.state)) ? "" : "disabled"}>Langsam wiederherstellen</button><button data-a="close-restore">Abbrechen</button></div></div>
+        ${meta}</div>`;
+    }
+
+    render() {
+      const st = this.state;
+      const root = this.shadowRoot;
+      if (!st) { root.innerHTML = `<style>${BACKUP_STYLE}</style><div class="hint">Lade …</div>${this.message ? `<div class="msg">${this.message}</div>` : ""}`; return; }
+      const list = st.backups.map((b) => `<tr>
+          <td>${fmtDate(b.created)}${b.confirmed && b.confirmed !== b.created ? `<div class="hint" style="margin:0">bestätigt ${fmtDate(b.confirmed)}</div>` : ""}</td>
+          <td>${esc(b.reason)}</td><td>${b.devices} (${b.thermostats} Thermostate)</td>
+          <td><button class="star" data-keep="${esc(b.id)}" title="${b.keep ? "Wird dauerhaft behalten" : "Automatisch, die ältesten werden gelöscht"}">${b.keep ? "★" : "☆"}</button></td>
+          <td class="act"><button data-view="${esc(b.id)}">Ansehen</button><button data-dl="${esc(b.id)}">Herunterladen</button><button data-restore="${esc(b.id)}">Wiederherstellen …</button><button data-del="${esc(b.id)}">Löschen</button></td></tr>`).join("");
+      root.innerHTML = `<style>${BACKUP_STYLE}</style>
+        ${this.restoreBanner(st.restore)}
+        ${st.suspicious ? `<div class="orange"><b>Achtung:</b> ${esc(st.suspicious)} Wurden Geräte absichtlich entfernt, „Jetzt sichern“ drücken.</div>` : ""}
+        ${this.message ? `<div class="msg">${this.message}</div>` : ""}
+        <div class="bar2"><button class="primary" data-a="backup">Jetzt sichern</button><button data-a="upload">Sicherung hochladen …</button><input type="file" id="file" accept=".json,application/json" hidden></div>
+        <div class="hint">Gesichert werden pro Gerät alle Parameter und das Wochenprogramm sowie Räume und Namen, ohne Funkverkehr aus den Daten, die der Cube ohnehin schickt. Automatisch nach jeder Änderung, ein unveränderter Stand wird täglich bestätigt. Die letzten 30 automatischen Sicherungen bleiben erhalten, mit ★ markierte dauerhaft.</div>
+        ${this.restoreBox()}
+        ${this.viewBox()}
+        ${st.backups.length ? `<table class="list"><tr><th>Stand</th><th>Anlass</th><th>Geräte</th><th></th><th></th></tr>${list}</table>` : `<div class="hint">Noch keine Sicherung. Die erste entsteht automatisch, sobald alle Daten vom Cube da sind.</div>`}`;
+      this.bind();
+    }
+
+    bind() {
+      const root = this.shadowRoot;
+      const on = (sel, fn) => root.querySelectorAll(sel).forEach((el) => (el.onclick = () => fn(el)));
+      on('[data-a="backup"]', () => this.act(() => this.call("backup/create"), "Sicherung erstellt."));
+      on('[data-a="upload"]', () => root.getElementById("file").click());
+      const file = root.getElementById("file");
+      if (file) file.onchange = async () => {
+        const f = file.files[0];
+        if (!f) return;
+        let data;
+        try { data = JSON.parse(await f.text()); } catch (e) { this.message = `<span class="err">Keine gültige JSON-Datei.</span>`; this.render(); return; }
+        this.act(() => this.call("backup/import", { data }), "Sicherung hochgeladen.");
+      };
+      on("[data-keep]", (el) => { const b = this.state.backups.find((x) => x.id === el.dataset.keep); this.act(() => this.call("backup/keep", { backup_id: b.id, keep: !b.keep })); });
+      on("[data-del]", (el) => { if (confirm("Diese Sicherung löschen?")) this.act(() => this.call("backup/delete", { backup_id: el.dataset.del }), "Sicherung gelöscht."); });
+      on("[data-view]", async (el) => {
+        const data = await this.act(() => this.call("backup/get", { backup_id: el.dataset.view }));
+        if (data) { this.view = { id: el.dataset.view, data }; this.render(); }
+      });
+      on('[data-a="close-view"]', () => { this.view = null; this.render(); });
+      on("[data-dl]", async (el) => {
+        const data = await this.act(() => this.call("backup/download", { backup_id: el.dataset.dl }));
+        if (!data) return;
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `maxcube-sicherung-${String(data.created).slice(0, 16).replace(/[:T]/g, "-")}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      });
+      on("[data-restore]", (el) => this.openRestore(el.dataset.restore));
+      root.querySelectorAll("[data-addr]").forEach((cb) => (cb.onchange = () => {
+        cb.checked ? this.restore.selected.add(cb.dataset.addr) : this.restore.selected.delete(cb.dataset.addr);
+        this.loadPreview(false);
+      }));
+      on('[data-a="close-restore"]', () => { this.restore = null; this.render(); });
+      on('[data-a="start"]', () => {
+        if (!confirm("Wiederherstellung starten? Sie läuft absichtlich sehr langsam und kann jederzeit angehalten werden.")) return;
+        const { id, selected } = this.restore;
+        this.act(async () => { await this.call("restore/start", { backup_id: id, addresses: [...selected] }); this.restore = null; }, "Wiederherstellung gestartet.");
+      });
+      on('[data-a="meta"]', () => {
+        if (!confirm("Raum- und Gerätenamen der Sicherung in den Cube schreiben?")) return;
+        this.act(async () => { await this.call("backup/write_metadata", { backup_id: this.restore.id }); this.restore = null; }, "Namen und Räume zurückgeschrieben.");
+      });
+      on('[data-a="pause"]', () => this.act(() => this.call("restore/pause")));
+      on('[data-a="resume"]', () => this.act(() => this.call("restore/resume")));
+      on('[data-a="cancel"]', () => { if (confirm("Wiederherstellung abbrechen? Bereits gesendete Schritte bleiben.")) this.act(() => this.call("restore/cancel")); });
+      on('[data-a="dismiss"]', () => this.act(() => this.call("restore/cancel")));
+    }
+
+    async openRestore(id) {
+      this.view = null;
+      this.restore = { id, preview: null, selected: null };
+      this.render();
+      await this.loadPreview(true);
+    }
+
+    async loadPreview(initial) {
+      const r = this.restore;
+      const preview = await this.act(() => this.call("backup/preview", initial ? { backup_id: r.id } : { backup_id: r.id, addresses: [...r.selected] }));
+      if (!preview || this.restore !== r) return;
+      if (initial) {
+        r.selected = new Set(preview.devices.filter((d) => d.differences.length).map((d) => d.address));
+        r.all = preview.devices;
+      } else {
+        // Keep showing unselected devices with their differences.
+        const shown = new Map(preview.devices.map((d) => [d.address, d]));
+        preview.devices = r.all.map((d) => shown.get(d.address) || d);
+      }
+      r.preview = preview;
+      this.render();
+    }
+  }
+
+  const SLOW_TEXT = "Viele Funkbefehle kurz hintereinander gelten im Forum als Auslöser für „Cube-Alzheimer“. Deshalb wird nur ein Befehl nach dem anderen gesendet, mit 30–60 Sekunden Pause, auf das OK des Cubes gewartet und die Funkauslastung unter 30 % gehalten.";
+
   /* ------------------------------------------------------------------ */
   /* Sidebar panel                                                       */
   /* ------------------------------------------------------------------ */
@@ -480,14 +754,40 @@
       const first = !this._hass;
       this._hass = hass;
       if (first) { this.build(); this.refresh(); this.timer = setInterval(() => this.refresh(), 15000); }
+      else if (this.backupView) this.backupView.hass = hass;
     }
 
-    disconnectedCallback() { clearInterval(this.timer); }
+    disconnectedCallback() { clearInterval(this.timer); if (this.backupView) this.backupView.activate(false); }
+
+    showSection() {
+      const sr = this.shadowRoot;
+      sr.querySelectorAll("[data-sec]").forEach((b) => b.classList.toggle("on", b.dataset.sec === this.section));
+      sr.getElementById("week").hidden = this.section !== "week";
+      sr.getElementById("backup").hidden = this.section !== "backup";
+      this.backupView.activate(this.section === "backup");
+    }
 
     build() {
-      this.shadowRoot.innerHTML = `<style>${SHELL_STYLE}</style><div class="wrap"><h1>MAX! Wochenprogramm</h1>
-        <div class="card"><div class="modes">Bedienung: <button data-mode="drag">Ziehen</button> <button data-mode="slider">Schieberegler</button></div>
-        <div class="tabs" id="tabs"></div><div class="status" id="status"></div><maxcube-week-editor id="ed"></maxcube-week-editor></div></div>`;
+      this.shadowRoot.innerHTML = `<style>${SHELL_STYLE}
+          .sections { display: flex; gap: 0; margin: 0 0 12px; border-bottom: 1px solid var(--divider-color, #e0e0e0); }
+          .sections button { font: inherit; font-size: 15px; border: none; background: none; color: var(--secondary-text-color, #727272); padding: 8px 16px; cursor: pointer; border-bottom: 3px solid transparent; }
+          .sections button.on { color: var(--primary-color, #03a9f4); border-bottom-color: var(--primary-color, #03a9f4); }
+          .sections .alert { color: #c62828; }
+        </style><div class="wrap"><h1>MAX! Cube</h1>
+        <div class="sections"><button data-sec="week">Wochenprogramm</button><button data-sec="backup">Sicherung <span class="alert" id="alert"></span></button></div>
+        <div class="card" id="week"><div class="modes">Bedienung: <button data-mode="drag">Ziehen</button> <button data-mode="slider">Schieberegler</button></div>
+        <div class="tabs" id="tabs"></div><div class="status" id="status"></div><maxcube-week-editor id="ed"></maxcube-week-editor></div>
+        <div class="card" id="backup" hidden><maxcube-backup-view id="bv"></maxcube-backup-view></div></div>`;
+      this.backupView = this.shadowRoot.getElementById("bv");
+      this.backupView.hass = this._hass;
+      this.section = localStorageGet("maxcube-panel-section") || "week";
+      this.shadowRoot.querySelectorAll("[data-sec]").forEach((b) => (b.onclick = () => {
+        if (this.section === "week" && b.dataset.sec !== "week" && this.editor.isDirty() && !confirm("Ungespeicherte Änderungen verwerfen?")) return;
+        this.section = b.dataset.sec;
+        localStorageSet("maxcube-panel-section", this.section);
+        this.showSection();
+      }));
+      this.showSection();
       this.editor = this.shadowRoot.getElementById("ed");
       this.editor.addEventListener("week-save", (e) => this.save(e.detail));
       this.shadowRoot.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => {
@@ -509,6 +809,8 @@
     update() {
       const cube = this.cubes[this.cubeIndex];
       const tabs = this.shadowRoot.getElementById("tabs");
+      const restore = cube && cube.restore;
+      this.shadowRoot.getElementById("alert").textContent = restore === "läuft" ? "● läuft" : restore === "pausiert" ? "● angehalten" : "";
       this.shadowRoot.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === this.mode));
       if (!cube) { tabs.innerHTML = ""; this.shadowRoot.getElementById("status").textContent = "Kein MAX! Cube eingerichtet."; return; }
       if (this.roomId === null || !cube.rooms.some((r) => r.id === this.roomId)) this.roomId = cube.rooms.length ? cube.rooms[0].id : null;
@@ -520,7 +822,8 @@
         this.update();
       }));
       this.shadowRoot.getElementById("status").innerHTML = (this.status ? this.status + "<br>" : "") + queueText(cube) +
-        (cube.maintenance_active ? " · <b>Wartungsmodus: MAX!-Software verbunden, Übertragung pausiert</b>" : "");
+        (cube.maintenance_active ? " · <b>Wartungsmodus: MAX!-Software verbunden, Übertragung pausiert</b>" : "") +
+        (restore === "läuft" ? " · <b>Wiederherstellung läuft: Wochenprogramme warten, bis sie fertig ist</b>" : "");
       const room = cube.rooms.find((r) => r.id === this.roomId);
       this.editor.setRoom(room, this.mode);
     }
@@ -627,6 +930,7 @@
 
   const define = (name, cls) => { if (!customElements.get(name)) customElements.define(name, cls); };
   define("maxcube-week-editor", MaxcubeWeekEditor);
+  define("maxcube-backup-view", MaxcubeBackupView);
   define("maxcube-week-panel", MaxcubeWeekPanel);
   define("maxcube-week-card", MaxcubeWeekCard);
   window.customCards = window.customCards || [];

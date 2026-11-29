@@ -45,6 +45,9 @@ class EvolutionCube(MaxCube):
         self.unknown_addresses = []
         # Raw C: data per RF address (upper-case hex), e.g. for week programs.
         self.config_raw = {}
+        # Raw M: data (rooms, names) of the last greeting, all chunks joined.
+        self.metadata_raw = None
+        self._m_chunks = {}
         # Number of connections opened by own commands (normally 0).
         self.greetings = 0
         super().__init__(host, port)
@@ -64,6 +67,23 @@ class EvolutionCube(MaxCube):
             self.cube_time_received = time.monotonic()
         except Exception:
             _LOGGER.debug("Could not read clock from H: %s", message, exc_info=True)
+
+    def parse_m_message(self, message):
+        try:
+            index, count, encoded = message.split(",", 2)
+            index, count = int(index, 16), int(count, 16)
+            if index == 0:
+                self._m_chunks = {}
+            self._m_chunks[index] = base64.b64decode(encoded.strip())
+            if len(self._m_chunks) < count:
+                return  # wait for the remaining chunks
+            self.metadata_raw = b"".join(self._m_chunks[i] for i in sorted(self._m_chunks))
+        except Exception:  # metadata copy must never break the update
+            _LOGGER.debug("Could not keep M: data %s", message[:20], exc_info=True)
+            super().parse_m_message(message)
+            return
+        # maxcube-api only reads single-chunk M: data; give it the joined data.
+        super().parse_m_message("00,01," + base64.b64encode(self.metadata_raw).decode())
 
     def parse_c_message(self, message):
         super().parse_c_message(message)
@@ -158,3 +178,10 @@ class EvolutionCube(MaxCube):
             return None
         self.parse_c_message(arg)
         return "C:" + arg
+
+    def write_metadata(self, requests):
+        """m: requests (TCP only); True if the Cube acknowledged every chunk (A:)."""
+        for request in requests:
+            if self.command(request, "A", 5.0) is None:
+                return False
+        return True
