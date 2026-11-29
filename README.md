@@ -122,7 +122,9 @@ Wie die Original-MAX!-Software sperrt Evolution einen Raum für Temperatur, Modu
 - solange dort ein **Fenster offen** ist, oder
 - solange sich ein **Fensterkontakt** des Raums seit dem letzten Start des Cubes **nicht gemeldet** hat (dann ist unklar, ob das Fenster offen ist).
 
-Der Cube verwirft solche Befehle sonst und baut dabei die Verbindung neu auf. Die Klima-Entitäten zeigen die Sperre mit den Attributen `raum_gesperrt` und `sperrgrund`. **Abhilfe:** Fenster schließen bzw. einmal öffnen und schließen, dann ist der Raum frei. Automationen, die Temperaturen setzen, sollten das berücksichtigen (z. B. Bedingung „Fenster geschlossen“), sonst melden sie einen Fehler.
+Der Cube verwirft solche Befehle sonst und baut dabei die Verbindung neu auf. Die Klima-Entitäten zeigen die Sperre mit den Attributen `raum_gesperrt` und `sperrgrund`. **Abhilfe:** Fenster schließen. Bei einem Fensterkontakt ohne Daten dessen **Taste kurz drücken** (nicht gedrückt halten, das startet das Anlernen) oder das Fenster einmal öffnen und schließen; dann ist der Raum frei. Fensterkontakte lassen sich nicht aus der Ferne aufwecken, sie senden nur.
+
+Ist ein Raum wegen eines stummen Fensterkontakts **länger als 3 Stunden** gesperrt und jemand versucht dort etwas einzustellen, erscheint zusätzlich eine **Benachrichtigung** in Home Assistant mit dem betroffenen Kontakt und der Bitte, seine Taste zu drücken. Automationen, die Temperaturen setzen, sollten das berücksichtigen (z. B. Bedingung „Fenster geschlossen“), sonst melden sie einen Fehler.
 
 ### Am Cube
 

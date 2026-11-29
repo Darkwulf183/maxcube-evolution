@@ -578,3 +578,28 @@ co_l.data["KEQ0000077"].is_open = False
 assert co_l.room_lock_reason("KEQ0000001") is None
 print("ok: open window locks the room until it is closed")
 print("ALL OK")
+
+
+# A room locked by a silent window contact for over 3 hours asks for a button press.
+notes = []
+_orig_create = integ.persistent_notification.async_create
+integ.persistent_notification.async_create = lambda hass, message, **kw: notes.append((message, kw))
+co_l.data["KEQ0000077"].is_open = False
+co_l.cube.status_of = lambda d: None
+co_l.status_since = {"KEQ0000077": ("keine_daten", integ.dt_util.now() - _dt2.timedelta(hours=1))}
+try:
+    asyncio.run(co_l.async_boost("KEQ0000001"))
+except HomeAssistantError:
+    pass
+assert notes == [], "no notification within the first 3 hours"
+co_l.status_since["KEQ0000077"] = ("keine_daten", integ.dt_util.now() - _dt2.timedelta(hours=4))
+try:
+    asyncio.run(co_l.async_set_target("KEQ0000001", 21.0, 1))
+except HomeAssistantError as exc:
+    assert "Taste am Fensterkontakt kurz drücken" in str(exc), exc
+assert len(notes) == 1 and "Bad Fenster (seit 4 h ohne Meldung)" in notes[0][0], notes
+assert "Taste am Fensterkontakt einmal kurz drücken" in notes[0][0]
+assert notes[0][1]["notification_id"].endswith("_1"), notes[0][1]
+integ.persistent_notification.async_create = _orig_create
+print("ok: notification after 3 h of room lock asks for the window contact button")
+print("ALL OK")

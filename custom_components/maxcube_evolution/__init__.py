@@ -23,7 +23,8 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .const import (
     AUTO_REBOOT_DEFAULT_MINUTES, CLOCK_TOLERANCE_MINUTES, DEFAULT_INTERVAL, DOMAIN,
-    GREETING_REFRESH_SECONDS, SILENT_THERMOSTAT_MINUTES, SILENT_WINDOW_MINUTES,
+    GREETING_REFRESH_SECONDS, ROOM_LOCK_NOTIFY_MINUTES, SILENT_THERMOSTAT_MINUTES,
+    SILENT_WINDOW_MINUTES,
     PLATFORMS, RADIO_DUTY_LIMIT,
 )
 from .migration import (
@@ -518,13 +519,60 @@ class CubeCoordinator(DataUpdateCoordinator):
         if silent:
             return (
                 "Fensterkontakt ohne Daten seit dem Cube-Neustart: " + ", ".join(silent)
-                + ". Fenster einmal öffnen und schließen, dann ist der Raum wieder frei."
+                + ". Taste am Fensterkontakt kurz drücken oder das Fenster einmal öffnen und "
+                "schließen, dann ist der Raum wieder frei."
             )
         return None
+
+    def _silent_windows_in_room(self, serial):
+        """(serial, label, minutes without data) of silent window contacts in the room."""
+        device = (self.data or {}).get(serial)
+        room_id = getattr(device, "room_id", None)
+        if room_id is None or self.cube is None:
+            return []
+        now = dt_util.now()
+        result = []
+        for other_serial, other in (self.data or {}).items():
+            if getattr(other, "room_id", None) != room_id:
+                continue
+            if not (callable(getattr(other, "is_windowshutter", None)) and other.is_windowshutter()):
+                continue
+            if self.status_category(other_serial) != STATUS_NO_DATA:
+                continue
+            since = (self.status_since.get(other_serial) or (None, now))[1]
+            minutes = int((now - since).total_seconds() // 60)
+            result.append((other_serial, self.device_label(other_serial), minutes))
+        return result
+
+    def _notify_long_room_lock(self, serial, what):
+        """Ask for a button press on window contacts silent for hours."""
+        long_silent = [
+            (label, minutes) for _, label, minutes in self._silent_windows_in_room(serial)
+            if minutes >= ROOM_LOCK_NOTIFY_MINUTES
+        ]
+        if not long_silent:
+            return
+        device = (self.data or {}).get(serial)
+        room = self.cube.room_by_id(device.room_id) if self.cube is not None else None
+        room_name = room.name if room else self.device_label(serial)
+        contacts = "\n".join(f"- {label} (seit {minutes // 60} h ohne Meldung)" for label, minutes in long_silent)
+        persistent_notification.async_create(
+            self.hass,
+            f"Im Raum **{room_name}** wurde versucht, „{what}“ zu senden, aber der Raum ist gesperrt, "
+            f"weil sich ein Fensterkontakt seit über {ROOM_LOCK_NOTIFY_MINUTES // 60} Stunden nicht "
+            f"gemeldet hat:\n\n{contacts}\n\n"
+            "**Bitte die Taste am Fensterkontakt einmal kurz drücken** (nicht gedrückt halten, das "
+            "startet das Anlernen). Alternativ das Fenster einmal öffnen und schließen. Danach ist "
+            "der Raum wieder frei. Meldet sich der Kontakt auch dann nicht, ist vermutlich die "
+            "Batterie leer. Fensterkontakte lassen sich nicht aus der Ferne aufwecken.",
+            title=f"MAX! Cube: Raum {room_name} gesperrt",
+            notification_id=f"{DOMAIN}_room_lock_{self.entry.entry_id}_{device.room_id}",
+        )
 
     def _ensure_room_free(self, serial, what):
         reason = self.room_lock_reason(serial)
         if reason:
+            self._notify_long_room_lock(serial, what)
             raise HomeAssistantError(
                 f"„{what}“ für {self.device_label(serial)} nicht gesendet: Raum gesperrt wie in der "
                 f"MAX!-Software. {reason}"

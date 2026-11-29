@@ -16,3 +16,5 @@ SILENT_THERMOSTAT_MINUTES = 60
 SILENT_WINDOW_MINUTES = 24 * 60
 # Pressing "zurückgeben" twice within this time hands the entities back.
 RETURN_CONFIRM_SECONDS = 60
+# A room locked by a silent window contact for this long triggers a notification.
+ROOM_LOCK_NOTIFY_MINUTES = 3 * 60
