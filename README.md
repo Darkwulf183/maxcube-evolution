@@ -77,6 +77,10 @@ Jeder geänderte Wert ist ein Funkbefehl und zählt zur Funkauslastung des Cubes
 
 Die Boost-Dauer ist eine Auswahl, weil das Thermostat nur 0–30 Minuten in 5er-Schritten oder 60 Minuten kennt. Wandthermostate haben keine Fenster-offen-Dauer und keine Ventil-Einstellungen.
 
+### Räume mit Wandthermostat
+
+In einem Raum mit Wandthermostat gibt das Wandthermostat Modus und Solltemperatur vor und holt die Heizkörperthermostate wieder auf seinen Stand zurück. Wie in der Original-MAX!-Software gelten Temperatur, Modus (Auto/Heizen/Aus, Komfort, Eco) und Urlaub deshalb immer für den **ganzen Raum**: Egal welches Thermostat des Raums bedient wird, der Befehl geht (als ein Funkbefehl) an das Wandthermostat, und alle Thermostate des Raums zeigen sofort den neuen Wert. Räume ohne Wandthermostat werden wie bisher pro Gerät gesteuert. Boost bleibt pro Gerät.
+
 ### Anzeige am Wandthermostat
 
 Mit den Tasten **Anzeige: Isttemperatur** und **Anzeige: Solltemperatur** am Wandthermostat stellst du ein, was das Display zeigt. Der Cube meldet die aktuelle Einstellung nicht zurück, deshalb sind es zwei Tasten statt eines Schalters.

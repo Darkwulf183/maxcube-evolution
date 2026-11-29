@@ -931,8 +931,9 @@ class CubeCoordinator(DataUpdateCoordinator):
         await self._async_send(encode_display(address, room, show_actual), "Anzeige umschalten", serial)
 
     async def async_set_vacation(self, serial, temperature, until):
-        """Vacation mode with end time (Cube local time)."""
-        address, room = self._target(serial, lambda d: d.is_thermostat() or d.is_wallthermostat())
+        """Vacation mode with end time (Cube local time), via the room's wall thermostat."""
+        self._target(serial, lambda d: d.is_thermostat() or d.is_wallthermostat())
+        address, room = self._target(self.room_leader(serial), lambda d: d.is_thermostat() or d.is_wallthermostat())
         self._ensure_room_free(serial, "Urlaubsmodus")
         try:
             telegram = encode_vacation(address, room, temperature, until)
@@ -994,28 +995,69 @@ class CubeCoordinator(DataUpdateCoordinator):
         )
         return result
 
+    def room_members(self, serial):
+        """Serials of all thermostats (radiator and wall) in the room of `serial`."""
+        device = (self.data or {}).get(serial)
+        room_id = getattr(device, "room_id", None)
+        if device is None or room_id is None:
+            return [serial]
+        return [
+            other_serial for other_serial, other in (self.data or {}).items()
+            if getattr(other, "room_id", None) == room_id
+            and (other.is_thermostat() or other.is_wallthermostat())
+        ] or [serial]
+
+    def room_leader(self, serial):
+        """The wall thermostat of the room, which leads it, otherwise `serial`.
+
+        In a room with a wall thermostat, the wall thermostat brings the
+        radiator thermostats back to its own mode and setpoint, so a command
+        for a single radiator would not last. Like the original MAX! software
+        (which only sets whole rooms), such commands go to the wall thermostat.
+        """
+        for other in self.room_members(serial):
+            device = (self.data or {}).get(other)
+            if device is not None and device.is_wallthermostat():
+                return other
+        return serial
+
     async def async_set_target(self, serial, temperature=None, mode=None):
         self._ensure_room_free(serial, "Temperatur/Modus")
-        device = (self.data or {}).get(serial)
-        before = (device.mode, device.target_temperature) if device is not None else None
-        if device is not None and getattr(self.cube, "command_supported", False):
-            # Show the new value at once (no gap until the Cube answers);
-            # undone below if the command fails.
-            new_mode = device.mode if mode is None else mode
-            device.mode = new_mode
+        leader = self.room_leader(serial)
+        lead = (self.data or {}).get(leader)
+        led_by_wall = lead is not None and lead.is_wallthermostat()
+        members = self.room_members(serial) if led_by_wall else [serial]
+        before = {}
+        if lead is not None and getattr(self.cube, "command_supported", False):
+            # Show the new value at once on every thermostat that follows the
+            # command (no gap until the Cube answers); undone if it fails.
+            new_mode = lead.mode if mode is None else mode
             target = None
             if temperature is not None and float(temperature) > 0:
-                target = device.target_temperature = int(float(temperature) * 2) / 2.0
-            self.pending_targets[serial] = (new_mode, target, time.monotonic() + PENDING_TARGET_SECONDS)
+                target = int(float(temperature) * 2) / 2.0
+            deadline = time.monotonic() + PENDING_TARGET_SECONDS
+            for member in members:
+                device = self.data.get(member)
+                if device is None:
+                    continue
+                before[member] = (device.mode, device.target_temperature)
+                device.mode = new_mode
+                if target is not None:
+                    device.target_temperature = target
+                self.pending_targets[member] = (new_mode, target, deadline)
             self.async_update_listeners()
+        what = "Temperatur/Modus" + (" (ganzer Raum über Wandthermostat)" if len(members) > 1 else "")
         try:
             async with self._cube_io():
-                status = await self.hass.async_add_executor_job(self._sync_set, serial, temperature, mode)
-                self._finish_command(status, "Temperatur/Modus", serial)
+                status = await self.hass.async_add_executor_job(self._sync_set, leader, temperature, mode)
+                self._finish_command(status, what, leader)
         except Exception:
-            if before is not None and serial in self.pending_targets:
-                self.pending_targets.pop(serial, None)
-                device.mode, device.target_temperature = before
+            for member, (old_mode, old_target) in before.items():
+                self.pending_targets.pop(member, None)
+                device = self.data.get(member)
+                if device is not None:
+                    device.mode, device.target_temperature = old_mode, old_target
+            if before:
                 self.async_update_listeners()
             raise
         await self.async_request_refresh()

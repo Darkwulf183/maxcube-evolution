@@ -266,7 +266,8 @@ class _Cube:
     def room_by_id(self, rid):
         return None
 seen = []
-dev = types.SimpleNamespace(mode=1, target_temperature=21.0, room_id=1, name="Test")
+dev = types.SimpleNamespace(mode=1, target_temperature=21.0, room_id=1, name="Test",
+                            is_thermostat=lambda: True, is_wallthermostat=lambda: False)
 saved = (co.cube, co.data, co._sync_set, co.async_update_listeners, co.async_request_refresh, co._ensure_room_free)
 co.cube, co.data = _Cube(), {"S2": dev}
 co._ensure_room_free = lambda *a: None
@@ -287,6 +288,37 @@ assert seen[0] == (1, 18.5) and (dev.mode, dev.target_temperature) == (0, 21.0),
 co.cube, co.data, co._sync_set, co.async_update_listeners, co.async_request_refresh, co._ensure_room_free = saved
 co.pending_targets.clear()
 print("ok: new value shown at once, undone when the Cube rejects the command")
+
+# 1e. In a room with a wall thermostat, commands go to the wall thermostat
+#     (it leads the room, like in the original MAX! software); every
+#     thermostat of the room shows the new value at once.
+def _dev(kind, room, mode=1, temp=21.0):
+    return types.SimpleNamespace(mode=mode, target_temperature=temp, room_id=room, name=kind,
+                                 is_thermostat=lambda: kind == "r", is_wallthermostat=lambda: kind == "w")
+room = {"R1": _dev("r", 5), "R2": _dev("r", 5), "W": _dev("w", 5), "X": _dev("r", 6)}
+sent_to = []
+saved = (co.cube, co.data, co._sync_set, co.async_update_listeners, co.async_request_refresh, co._ensure_room_free)
+co.cube, co.data = _Cube(), room
+co._ensure_room_free = lambda *a: None
+co.async_update_listeners = lambda: None
+co.async_request_refresh = lambda: asyncio.sleep(0)
+co._sync_set = lambda serial, t, m: (sent_to.append(serial), (12, False, 30))[1]
+assert co.room_leader("R1") == "W" and co.room_leader("X") == "X"
+asyncio.run(co.async_set_target("R1", None, 0))
+assert sent_to == ["W"], "one telegram, to the wall thermostat"
+assert all(room[k].mode == 0 for k in ("R1", "R2", "W")) and room["X"].mode == 1
+assert set(co.pending_targets) >= {"R1", "R2", "W"} and "X" not in co.pending_targets
+asyncio.run(co.async_set_target("X", 19.5, None))
+assert sent_to[-1] == "X" and room["X"].target_temperature == 19.5 and room["R1"].target_temperature == 21.0
+co._sync_set = lambda serial, t, m: (12, True, 30)
+try:
+    asyncio.run(co.async_set_target("R2", 18.0, 1))
+except HomeAssistantError:
+    pass
+assert all(room[k].mode == 0 and room[k].target_temperature == 21.0 for k in ("R1", "R2", "W")), "rolled back for the whole room"
+co.cube, co.data, co._sync_set, co.async_update_listeners, co.async_request_refresh, co._ensure_room_free = saved
+co.pending_targets.clear()
+print("ok: rooms with a wall thermostat are set via the wall thermostat as a whole")
 
 # 2. Setting a target without a cube raises a clean HA error, not AttributeError.
 co.cube = None
