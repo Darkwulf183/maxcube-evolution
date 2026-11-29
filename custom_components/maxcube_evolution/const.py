@@ -20,3 +20,5 @@ SILENT_WINDOW_MINUTES = 24 * 60
 RETURN_CONFIRM_SECONDS = 60
 # A room locked by a silent window contact for this long triggers a notification.
 ROOM_LOCK_NOTIFY_MINUTES = 3 * 60
+# A sent mode/temperature is shown until the Cube confirms it, at most this long.
+PENDING_TARGET_SECONDS = 90

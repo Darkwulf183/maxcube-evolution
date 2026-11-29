@@ -26,7 +26,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .const import (
     AUTO_REBOOT_DEFAULT_MINUTES, CLOCK_TOLERANCE_MINUTES, DEFAULT_INTERVAL, DOMAIN,
-    DUTY_STALE_SECONDS, ROOM_LOCK_NOTIFY_MINUTES, SILENT_THERMOSTAT_MINUTES,
+    DUTY_STALE_SECONDS, PENDING_TARGET_SECONDS, ROOM_LOCK_NOTIFY_MINUTES, SILENT_THERMOSTAT_MINUTES,
     SILENT_WINDOW_MINUTES,
     PLATFORMS, RADIO_DUTY_LIMIT,
 )
@@ -69,6 +69,9 @@ class CubeCoordinator(DataUpdateCoordinator):
         # Week programs: queue of days to send and days already sent.
         self.program_queue = None
         self.sent_programs = {}
+        # Mode/target sent but not yet confirmed by the Cube:
+        # serial -> (mode, target temperature or None, monotonic deadline)
+        self.pending_targets = {}
         # Backups and the slow restore (restore.BackupManager).
         self.backups = None
         # Maintenance mode: Home Assistant relays the MAX! software to the Cube.
@@ -384,6 +387,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         async with self._io_lock:
             try:
                 result = await self.hass.async_add_executor_job(self._sync_update)
+                self._apply_pending(result)
                 self._track_status(result)
                 return result
             except UpdateFailed:
@@ -413,6 +417,30 @@ class CubeCoordinator(DataUpdateCoordinator):
             except (OSError, TimeoutError):
                 pass
         self.cube = None
+
+    def _apply_pending(self, data):
+        """Show a sent mode/temperature until the Cube's L: data confirm it.
+
+        Right after a command the Cube still reports the old state (the
+        thermostat has not answered yet), which made the display jump back
+        until the next poll.
+        """
+        now = time.monotonic()
+        for serial, (mode, target, deadline) in list(self.pending_targets.items()):
+            device = (data or {}).get(serial)
+            if device is None or now >= deadline:
+                self.pending_targets.pop(serial, None)
+                continue
+            confirmed = device.mode == mode and (
+                target is None or device.target_temperature is None
+                or abs(float(device.target_temperature) - target) < 0.01
+            )
+            if confirmed:
+                self.pending_targets.pop(serial, None)
+                continue
+            device.mode = mode
+            if target is not None:
+                device.target_temperature = target
 
     def _track_status(self, data):
         now = dt_util.now()
@@ -497,8 +525,10 @@ class CubeCoordinator(DataUpdateCoordinator):
         status = self._io_send(b"s:" + base64.b64encode(packet) + b"\r\n")
         if status is None or not status[1]:
             device.mode = mode
+            target = None
             if temperature and float(temperature) > 0:
-                device.target_temperature = int(float(temperature) * 2) / 2.0
+                target = device.target_temperature = int(float(temperature) * 2) / 2.0
+            self.pending_targets[serial] = (mode, target, time.monotonic() + PENDING_TARGET_SECONDS)
         return status
 
     def device_status(self, serial):
@@ -966,9 +996,28 @@ class CubeCoordinator(DataUpdateCoordinator):
 
     async def async_set_target(self, serial, temperature=None, mode=None):
         self._ensure_room_free(serial, "Temperatur/Modus")
-        async with self._cube_io():
-            status = await self.hass.async_add_executor_job(self._sync_set, serial, temperature, mode)
-            self._finish_command(status, "Temperatur/Modus", serial)
+        device = (self.data or {}).get(serial)
+        before = (device.mode, device.target_temperature) if device is not None else None
+        if device is not None and getattr(self.cube, "command_supported", False):
+            # Show the new value at once (no gap until the Cube answers);
+            # undone below if the command fails.
+            new_mode = device.mode if mode is None else mode
+            device.mode = new_mode
+            target = None
+            if temperature is not None and float(temperature) > 0:
+                target = device.target_temperature = int(float(temperature) * 2) / 2.0
+            self.pending_targets[serial] = (new_mode, target, time.monotonic() + PENDING_TARGET_SECONDS)
+            self.async_update_listeners()
+        try:
+            async with self._cube_io():
+                status = await self.hass.async_add_executor_job(self._sync_set, serial, temperature, mode)
+                self._finish_command(status, "Temperatur/Modus", serial)
+        except Exception:
+            if before is not None and serial in self.pending_targets:
+                self.pending_targets.pop(serial, None)
+                device.mode, device.target_temperature = before
+                self.async_update_listeners()
+            raise
         await self.async_request_refresh()
 
 async def _async_register_static(hass):

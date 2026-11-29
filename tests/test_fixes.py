@@ -245,6 +245,49 @@ del co._release_connection, co.async_request_refresh
 cube0.duty_cycle = None
 print("ok: duty cycle from S: answers, refresh only when stale")
 
+# 1c. A sent mode is shown until the Cube confirms it (no jump back to the old mode).
+dev = types.SimpleNamespace(mode=1, target_temperature=21.0)
+co.pending_targets = {"S1": (0, None, integ.time.monotonic() + integ.PENDING_TARGET_SECONDS)}
+co._apply_pending({"S1": dev})
+assert dev.mode == 0 and "S1" in co.pending_targets, "stale L: data must not undo the sent mode"
+dev.mode = 0
+co._apply_pending({"S1": dev})
+assert "S1" not in co.pending_targets, "confirmed by the Cube"
+co.pending_targets = {"S1": (1, 19.5, integ.time.monotonic() - 1)}
+dev.mode, dev.target_temperature = 0, 21.0
+co._apply_pending({"S1": dev})
+assert dev.mode == 0 and not co.pending_targets, "after the deadline the Cube's state wins"
+print("ok: sent mode shown until confirmed, at most PENDING_TARGET_SECONDS")
+
+# 1d. The new value shows at once; a rejected command puts the old one back.
+class _Cube:
+    command_supported = True
+
+    def room_by_id(self, rid):
+        return None
+seen = []
+dev = types.SimpleNamespace(mode=1, target_temperature=21.0, room_id=1, name="Test")
+saved = (co.cube, co.data, co._sync_set, co.async_update_listeners, co.async_request_refresh, co._ensure_room_free)
+co.cube, co.data = _Cube(), {"S2": dev}
+co._ensure_room_free = lambda *a: None
+co.async_update_listeners = lambda: seen.append((dev.mode, dev.target_temperature))
+co.async_request_refresh = lambda: asyncio.sleep(0)
+co._sync_set = lambda serial, t, m: (12, False, 30)
+asyncio.run(co.async_set_target("S2", None, 0))
+assert seen[0] == (0, 21.0) and dev.mode == 0, seen
+seen.clear()
+co._sync_set = lambda serial, t, m: (12, True, 30)
+try:
+    asyncio.run(co.async_set_target("S2", 18.5, 1))
+except HomeAssistantError:
+    pass
+else:
+    raise AssertionError("rejected command must raise")
+assert seen[0] == (1, 18.5) and (dev.mode, dev.target_temperature) == (0, 21.0), (seen, dev)
+co.cube, co.data, co._sync_set, co.async_update_listeners, co.async_request_refresh, co._ensure_room_free = saved
+co.pending_targets.clear()
+print("ok: new value shown at once, undone when the Cube rejects the command")
+
 # 2. Setting a target without a cube raises a clean HA error, not AttributeError.
 co.cube = None
 try:
