@@ -33,6 +33,10 @@ from .migration import (
 )
 _LOGGER = logging.getLogger(__name__)
 
+# Picture of a window contact for notifications, served from this integration.
+WINDOW_CONTACT_IMAGE_URL = f"/{DOMAIN}/fensterkontakt.svg"
+_STATIC_DIR = __import__("pathlib").Path(__file__).parent / "www"
+
 class CubeCoordinator(DataUpdateCoordinator):
     def __init__(self, hass, entry):
         super().__init__(hass, _LOGGER, name=f"MAX! Cube {entry.data[CONF_HOST]}", update_interval=timedelta(seconds=entry.options.get("scan_interval", DEFAULT_INTERVAL)))
@@ -519,8 +523,8 @@ class CubeCoordinator(DataUpdateCoordinator):
         if silent:
             return (
                 "Fensterkontakt ohne Daten seit dem Cube-Neustart: " + ", ".join(silent)
-                + ". Taste am Fensterkontakt kurz drücken oder das Fenster einmal öffnen und "
-                "schließen, dann ist der Raum wieder frei."
+                + ". Fenster einmal öffnen und wieder schließen, dann meldet sich der Kontakt und "
+                "der Raum ist wieder frei. Meldet er sich nicht, Batterien prüfen."
             )
         return None
 
@@ -561,10 +565,12 @@ class CubeCoordinator(DataUpdateCoordinator):
             f"Im Raum **{room_name}** wurde versucht, „{what}“ zu senden, aber der Raum ist gesperrt, "
             f"weil sich ein Fensterkontakt seit über {ROOM_LOCK_NOTIFY_MINUTES // 60} Stunden nicht "
             f"gemeldet hat:\n\n{contacts}\n\n"
-            "**Bitte die Taste am Fensterkontakt einmal kurz drücken** (nicht gedrückt halten, das "
-            "startet das Anlernen). Alternativ das Fenster einmal öffnen und schließen. Danach ist "
-            "der Raum wieder frei. Meldet sich der Kontakt auch dann nicht, ist vermutlich die "
-            "Batterie leer. Fensterkontakte lassen sich nicht aus der Ferne aufwecken.",
+            f"![Fensterkontakt]({WINDOW_CONTACT_IMAGE_URL})\n\n"
+            "**Bitte das Fenster einmal öffnen und wieder schließen.** Die LED am Fensterkontakt "
+            "blinkt dabei einmal, und der Raum ist danach wieder frei.\n\n"
+            "Meldet sich der Kontakt auch dann nicht (keine LED, Raum bleibt gesperrt), "
+            "**die Batterien prüfen** (2× AAA). Fensterkontakte lassen sich nicht aus der Ferne "
+            "aufwecken, sie senden nur beim Öffnen und Schließen.",
             title=f"MAX! Cube: Raum {room_name} gesperrt",
             notification_id=f"{DOMAIN}_room_lock_{self.entry.entry_id}_{device.room_id}",
         )
@@ -809,6 +815,20 @@ class CubeCoordinator(DataUpdateCoordinator):
             await self.hass.async_add_executor_job(self._sync_set, serial, temperature, mode)
         await self.async_request_refresh()
 
+async def _async_register_static(hass):
+    """Serve the window contact picture for notifications (once per HA start)."""
+    if hass.data.get(f"{DOMAIN}_static") or getattr(hass, "http", None) is None:
+        return
+    hass.data[f"{DOMAIN}_static"] = True
+    try:
+        from homeassistant.components.http import StaticPathConfig
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(f"/{DOMAIN}", str(_STATIC_DIR), True)]
+        )
+    except (ImportError, AttributeError):  # older Home Assistant
+        hass.http.register_static_path(f"/{DOMAIN}", str(_STATIC_DIR), True)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = CubeCoordinator(hass, entry)
     try:
@@ -828,6 +848,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
            if getattr(coordinator.cube, "firmware_version", None) else {}),
     )
     coordinator.cube_registry_id = cube_device.id
+    await _async_register_static(hass)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Device actions: explicit services, no automatic reboot.

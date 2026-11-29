@@ -5,6 +5,9 @@
     "@Darkwulf183"
   ],
   "config_flow": true,
+  "dependencies": [
+    "http"
+  ],
   "documentation": "https://github.com/Darkwulf183/maxcube-evolution",
   "integration_type": "hub",
   "iot_class": "local_polling",

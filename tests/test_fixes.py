@@ -596,10 +596,24 @@ co_l.status_since["KEQ0000077"] = ("keine_daten", integ.dt_util.now() - _dt2.tim
 try:
     asyncio.run(co_l.async_set_target("KEQ0000001", 21.0, 1))
 except HomeAssistantError as exc:
-    assert "Taste am Fensterkontakt kurz drücken" in str(exc), exc
+    assert "Fenster einmal öffnen und wieder schließen" in str(exc) and "Batterien prüfen" in str(exc), exc
 assert len(notes) == 1 and "Bad Fenster (seit 4 h ohne Meldung)" in notes[0][0], notes
-assert "Taste am Fensterkontakt einmal kurz drücken" in notes[0][0]
+assert "Fenster einmal öffnen und wieder schließen" in notes[0][0] and "Batterien prüfen" in notes[0][0]
+assert "![Fensterkontakt](/maxcube_evolution/fensterkontakt.svg)" in notes[0][0]
+assert "Taste" not in notes[0][0], "no button advice (not in the eQ-3 manual)"
 assert notes[0][1]["notification_id"].endswith("_1"), notes[0][1]
 integ.persistent_notification.async_create = _orig_create
-print("ok: notification after 3 h of room lock asks for the window contact button")
+print("ok: notification after 3 h of room lock: picture, open/close window, check batteries")
+print("ALL OK")
+
+
+# The window contact picture is served once from the integration folder.
+_paths = []
+_static_hass = types.SimpleNamespace(data={}, http=types.SimpleNamespace(
+    register_static_path=lambda url, path, cache: _paths.append((url, path))))
+asyncio.run(integ._async_register_static(_static_hass))
+asyncio.run(integ._async_register_static(_static_hass))
+assert len(_paths) == 1 and _paths[0][0] == "/maxcube_evolution", _paths
+assert os.path.isfile(os.path.join(_paths[0][1], "fensterkontakt.svg"))
+print("ok: window contact picture served once")
 print("ALL OK")
