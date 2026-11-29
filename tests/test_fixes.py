@@ -467,3 +467,24 @@ co_w.cube = types.SimpleNamespace(cube_time=_t0, cube_time_received=_time.monoto
 assert abs((co_w.cube_time - _t0).total_seconds() - 300) < 5, co_w.cube_time
 print("ok: cube clock extrapolated between greetings")
 print("ALL OK")
+
+
+# A discarded command names the command, the device and why (room not reported yet).
+integ.send_boost = lambda *a: (5, True, 30)
+co_e = integ.CubeCoordinator(Hass(), entry)
+co_e.cube = ReadAlongCube()
+co_e.cube.room_by_id = lambda rid: types.SimpleNamespace(name="Wohnzimmer")
+co_e.data = {"KEQ0000001": FakeDevice()}
+try:
+    asyncio.run(co_e.async_boost("KEQ0000001"))
+    raise AssertionError("discarded boost must raise")
+except HomeAssistantError as exc:
+    text = str(exc)
+assert "„Boost“" in text and "Wohnzimmer Wand" in text and "noch nicht alle Geräte gemeldet" in text, text
+assert co_e.last_command["befehl"] == "Boost" and co_e.last_command["ergebnis"] == "Fehler"
+assert co_e.last_command["geraet"] == "Wohnzimmer Wand" and co_e.last_command["funkauslastung"] == 5
+integ.send_boost = lambda *a: (6, False, 30)
+asyncio.run(co_e.async_boost("KEQ0000001"))
+assert co_e.last_command["ergebnis"] == "OK" and co_e.command_error is False
+print("ok: discarded command explained with device and reason")
+print("ALL OK")

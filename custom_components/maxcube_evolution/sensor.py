@@ -57,6 +57,20 @@ class CubeDiagnostic(CubeHubEntity, SensorEntity):
             return "Fehler" if value else "OK"
         return value
 
+    @property
+    def extra_state_attributes(self):
+        if self.key != "command_error":
+            return None
+        last = getattr(self.coordinator, "last_command", None) or {}
+        return {
+            "letzter_befehl": last.get("befehl"),
+            "geraet": last.get("geraet"),
+            "zeit": last.get("zeit"),
+            "ergebnis": last.get("ergebnis"),
+            "funkauslastung": last.get("funkauslastung"),
+            "hinweis": last.get("hinweis"),
+        }
+
 
 def _cube_base(coordinator):
     return coordinator.entry.data.get('cube_serial') or coordinator.entry.entry_id
@@ -148,7 +162,12 @@ def disturbance_lines(coordinator):
     if coordinator.unknown_addresses:
         lines.append(f"Unbekannte Geräte im Cube: {', '.join(coordinator.unknown_addresses)}")
     if coordinator.command_error:
-        lines.append("Cube meldet einen Befehlsfehler")
+        last = getattr(coordinator, "last_command", None) or {}
+        if last.get("befehl"):
+            target = f" ({last['geraet']})" if last.get("geraet") else ""
+            lines.append(f"Befehl verworfen: {last['befehl']}{target}")
+        else:
+            lines.append("Cube meldet einen Befehlsfehler")
     return lines
 
 

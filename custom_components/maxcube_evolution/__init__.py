@@ -45,6 +45,8 @@ class CubeCoordinator(DataUpdateCoordinator):
         self.duty_cycle = None
         self.free_memory_slots = None
         self.command_error = None
+        # Details of the last own command and the Cube's answer to it.
+        self.last_command = None
         # serial -> (status category, local time since when it has that category)
         self.status_since = {}
         # Stable identifier of the Cube device in the device registry.
@@ -199,7 +201,7 @@ class CubeCoordinator(DataUpdateCoordinator):
             return
         kind, arg = line[0], line[2:]
         if kind == "S":
-            self._apply_command_status(decode_status_line(line))
+            self._apply_command_status(decode_status_line(line), "Befehl der MAX!-Software (Wartungsmodus)")
             return
         cube = self.cube
         if cube is None:
@@ -447,13 +449,56 @@ class CubeCoordinator(DataUpdateCoordinator):
                 await self.hass.async_add_executor_job(self.cube.disconnect)
             self.cube = None
 
-    def _apply_command_status(self, status):
+    def _apply_command_status(self, status, what=None, serial=None):
         if status is None:
             return
         self.duty_cycle, error, self.free_memory_slots = status
         # Keep a reported command error until a later S response confirms success.
         self.command_error = error
+        if what is not None:
+            self.last_command = {
+                "befehl": what,
+                "geraet": self.device_label(serial) if serial else None,
+                "zeit": dt_util.now().isoformat(timespec="seconds"),
+                "ergebnis": "Fehler" if error else "OK",
+                "funkauslastung": self.duty_cycle,
+                "hinweis": self._command_error_hint(serial) if error else None,
+            }
         self.async_update_listeners()
+
+    def _room_devices_without_data(self, serial):
+        """Labels of devices in the room of `serial` that have not reported yet."""
+        device = (self.data or {}).get(serial) if serial else None
+        room_id = getattr(device, "room_id", None)
+        if room_id is None or self.cube is None:
+            return []
+        return [
+            self.device_label(other_serial)
+            for other_serial, other in (self.data or {}).items()
+            if getattr(other, "room_id", None) == room_id
+            and self.status_category(other_serial) == STATUS_NO_DATA
+        ]
+
+    def _command_error_hint(self, serial):
+        waiting = self._room_devices_without_data(serial)
+        if waiting:
+            return (
+                "Im Raum haben sich seit dem letzten Cube-Neustart noch nicht alle Geräte gemeldet ("
+                + ", ".join(waiting)
+                + "). Warten, bis ihr Funkstatus „OK“ zeigt, dann erneut versuchen."
+            )
+        if self.duty_cycle is not None and self.duty_cycle >= 50:
+            return f"Die Funkauslastung ist hoch ({self.duty_cycle} %). Etwas warten und erneut versuchen."
+        return "Funkverbindung des Geräts prüfen (Funkstatus) oder später erneut versuchen."
+
+    def _finish_command(self, status, what, serial=None):
+        """Record the Cube's S: answer for a command and raise on its error flag."""
+        self._apply_command_status(status, what, serial)
+        if status is not None and status[1]:
+            target = f" für {self.device_label(serial)}" if serial else ""
+            raise HomeAssistantError(
+                f"Der Cube hat „{what}“{target} verworfen. {self.last_command['hinweis']}"
+            )
 
     async def async_write_parameter(self, serial, key, value, family):
         """Read before write to preserve fields; read once after to verify."""
@@ -473,9 +518,7 @@ class CubeCoordinator(DataUpdateCoordinator):
             fresh = await self.hass.async_add_executor_job(fetch_config, host, port, address)
             updated = replace(fresh, **{key: converted})
             status = await self.hass.async_add_executor_job(send_config, host, port, updated, family)
-            self._apply_command_status(status)
-            if status is not None and status[1]:
-                raise HomeAssistantError("Cube meldet einen Fehler beim Schreiben. Funkverbindung und Funkauslastung prüfen.")
+            self._finish_command(status, f"Parameter schreiben ({key})", serial)
             try:
                 verified = await self.hass.async_add_executor_job(fetch_config, host, port, address)
             except (OSError, ValueError, RuntimeError) as exc:
@@ -508,9 +551,7 @@ class CubeCoordinator(DataUpdateCoordinator):
             status = await self.hass.async_add_executor_job(
                 send_boost, self.host, self.entry.data[CONF_PORT], int(address), int(room_id), float(temperature)
             )
-            self._apply_command_status(status)
-            if status is not None and status[1]:
-                raise HomeAssistantError("Cube meldet einen Fehler beim Boost. Funkverbindung und Funkauslastung prüfen.")
+            self._finish_command(status, "Boost", serial)
         await self.async_request_refresh()
 
     async def async_resend_config(self, serial):
@@ -538,12 +579,7 @@ class CubeCoordinator(DataUpdateCoordinator):
                     status = await self.hass.async_add_executor_job(send_config, host, port, config, family)
                 except (OSError, ValueError) as exc:
                     raise HomeAssistantError(f"Senden fehlgeschlagen ({family}): {exc}") from exc
-                self._apply_command_status(status)
-                if status is not None and status[1]:
-                    raise HomeAssistantError(
-                        f"Cube meldet einen Fehler beim Senden ({family}). "
-                        "Funkverbindung und Funkauslastung prüfen."
-                    )
+                self._finish_command(status, f"Konfiguration senden ({family})", serial)
             self.parameter_cache[serial] = config
         self.async_update_listeners()
         await self.async_request_refresh()
@@ -559,12 +595,10 @@ class CubeCoordinator(DataUpdateCoordinator):
                 )
             except (OSError, ValueError) as exc:
                 raise HomeAssistantError(f"Aufwecken fehlgeschlagen: {exc}") from exc
-            self._apply_command_status(status)
-            if status is not None and status[1]:
-                raise HomeAssistantError("Cube meldet einen Fehler beim Aufwecken")
+            self._finish_command(status, "Aufwecken", serial)
         await self.async_request_refresh()
 
-    async def _async_send(self, telegram, what):
+    async def _async_send(self, telegram, what, serial=None):
         """Send one radio telegram with duty check and S: status handling."""
         self._ensure_radio_budget()
         async with self._cube_io():
@@ -574,9 +608,7 @@ class CubeCoordinator(DataUpdateCoordinator):
                 )
             except (OSError, ValueError) as exc:
                 raise HomeAssistantError(f"{what} fehlgeschlagen: {exc}") from exc
-            self._apply_command_status(status)
-            if status is not None and status[1]:
-                raise HomeAssistantError(f"Cube meldet einen Fehler: {what}")
+            self._finish_command(status, what, serial)
         await self.async_request_refresh()
 
     def _target(self, serial, allowed):
@@ -590,7 +622,7 @@ class CubeCoordinator(DataUpdateCoordinator):
     async def async_set_display(self, serial, show_actual):
         """Wall thermostat display: actual temperature or set temperature."""
         address, room = self._target(serial, lambda d: d.is_wallthermostat())
-        await self._async_send(encode_display(address, room, show_actual), "Anzeige umschalten")
+        await self._async_send(encode_display(address, room, show_actual), "Anzeige umschalten", serial)
 
     async def async_set_vacation(self, serial, temperature, until):
         """Vacation mode with end time (Cube local time)."""
@@ -599,7 +631,7 @@ class CubeCoordinator(DataUpdateCoordinator):
             telegram = encode_vacation(address, room, temperature, until)
         except ValueError as exc:
             raise HomeAssistantError(str(exc)) from exc
-        await self._async_send(telegram, "Urlaubsmodus setzen")
+        await self._async_send(telegram, "Urlaubsmodus setzen", serial)
 
     async def async_reset_error(self):
         """Reset the Cube's error state (r:, no radio command)."""
@@ -611,7 +643,7 @@ class CubeCoordinator(DataUpdateCoordinator):
             except OSError as exc:
                 raise HomeAssistantError(f"Fehler zurücksetzen fehlgeschlagen: {exc}") from exc
         if status is not None:
-            self._apply_command_status(status)
+            self._apply_command_status(status, "Fehler zurücksetzen")
         else:
             self.command_error = None
             self.async_update_listeners()

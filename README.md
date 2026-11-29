@@ -200,7 +200,8 @@ Der Cube darf nur begrenzt funken. Erreicht die Funkauslastung **100 %**, sendet
 - **„Keine Verbindung zum Cube möglich“ / „Keine Verbindung zum MAX! Cube (Zeitüberschreitung)“:** Der Cube nimmt nur sehr wenige Verbindungen gleichzeitig an. Läuft noch die MAX!-Software, MAX! Home Automation, die MAX!-App, die Core-Integration `maxcube`, eine ältere Vorabversion (`maxcube_extended`) oder eine zweite Home-Assistant-Instanz mit Verbindung zum Cube? Diese beenden.
 - **Parameter „nicht verfügbar“:** Zuerst **Konfiguration laden** drücken.
 - **„Die Core-Integration maxcube ist noch aktiv“:** `maxcube:` aus der `configuration.yaml` entfernen und neu starten.
-- **„Cube reported a command error“ / „Cube meldet einen Fehler“:** Meist ist die Funkauslastung zu hoch oder die Funkverbindung zum Gerät gestört. Etwas warten und erneut versuchen.
+- **„Der Cube hat „…“ verworfen“ / Befehlsfehler:** Der Cube hat den Funkbefehl nicht ausgeführt. Die Meldung und die Attribute des Sensors **Befehlsfehler** nennen Befehl, Gerät, Zeit, Funkauslastung und einen Hinweis. Häufigster Grund nach einem Neustart des Cubes: Im Raum haben sich noch nicht alle Geräte wieder gemeldet (Funkstatus „Keine Daten“). Dann warten, bis sie „OK“ zeigen. Sonst Funkverbindung des Geräts oder Funkauslastung prüfen.
+- **Boost gilt für den ganzen Raum:** Ein Boost an einem Thermostat erreicht alle Thermostate des Raums. Pro Raum genügt ein Boost; jeder weitere kostet nur Funkbudget.
 - **Antennensymbol am Thermostat blinkt:** siehe [Funkprobleme finden und beheben](#funkprobleme-finden-und-beheben).
 - Weitere Details stehen im Protokoll unter **Einstellungen → System → Protokolle**, Suchbegriffe `maxcube_evolution` und `maxcube`.
 

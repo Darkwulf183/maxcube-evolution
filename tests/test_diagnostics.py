@@ -234,6 +234,11 @@ with patch.object(integ, "fetch_config", lambda h, p, a: cfg_obj), \
     else:
         raise AssertionError("expected error")
 assert co.command_error is True
+assert co.last_command["befehl"] == "Konfiguration senden (temperature)" and co.last_command["ergebnis"] == "Fehler"
+assert any(l.startswith("Befehl verworfen: Konfiguration senden (temperature)") for l in sensor.disturbance_lines(co)), sensor.disturbance_lines(co)
+err_sensor = next(e for e in added(sensor) if getattr(e, "key", None) == "command_error")
+assert err_sensor.extra_state_attributes["letzter_befehl"] == "Konfiguration senden (temperature)"
+print("ok: command error shows command, device and hint")
 
 co.duty_cycle = 85
 try:
