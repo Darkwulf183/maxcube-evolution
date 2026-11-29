@@ -6,13 +6,14 @@ from .const import DOMAIN, CLOCK_TOLERANCE_MINUTES
 from .entity import CubeEntity, CubeHubEntity
 from .protocol import (
     PROBLEM_STATES, STATUS_ERROR, STATUS_HINTS, STATUS_LINK, STATUS_LINK_AND_ERROR,
-    STATUS_NO_DATA, STATUS_OPTIONS,
+    STATUS_NO_DATA, STATUS_OPTIONS, STATUS_OUTDATED,
 )
 
 SHORT_LABELS = {
     STATUS_LINK: "Verknüpfungsfehler",
     STATUS_ERROR: "antwortet nicht",
     STATUS_LINK_AND_ERROR: "antwortet nicht + Verknüpfungsfehler",
+    STATUS_OUTDATED: "veraltet",
     STATUS_NO_DATA: "keine Daten",
 }
 
@@ -134,7 +135,7 @@ class CubeRadioProblems(CubeHubEntity, SensorEntity):
     @property
     def native_value(self):
         groups, _ = self.coordinator.radio_overview()
-        return sum(len(groups.get(state, [])) for state in PROBLEM_STATES)
+        return sum(len(groups.get(state, [])) for state in PROBLEM_STATES) + len(self.coordinator.silent_devices())
 
     @property
     def extra_state_attributes(self):
@@ -143,7 +144,9 @@ class CubeRadioProblems(CubeHubEntity, SensorEntity):
             "verknuepfungsfehler": groups.get(STATUS_LINK, []),
             "antwortet_nicht": groups.get(STATUS_ERROR, []),
             "antwortet_nicht_und_verknuepfungsfehler": groups.get(STATUS_LINK_AND_ERROR, []),
+            "veraltet": groups.get(STATUS_OUTDATED, []),
             "keine_daten": groups.get(STATUS_NO_DATA, []),
+            "meldet_sich_nicht": [name for name, _, _ in self.coordinator.silent_devices()],
             "batterie_schwach": battery_low,
             "unbekannte_geraete": self.coordinator.unknown_addresses,
         }
@@ -153,9 +156,12 @@ def disturbance_lines(coordinator):
     """Readable list of everything that needs attention, most important first."""
     groups, battery_low = coordinator.radio_overview()
     lines = []
-    for state in (STATUS_LINK_AND_ERROR, STATUS_ERROR, STATUS_LINK):
+    for state in (STATUS_LINK_AND_ERROR, STATUS_ERROR, STATUS_LINK, STATUS_OUTDATED):
         lines += [f"{name}: {SHORT_LABELS[state]}" for name in groups.get(state, [])]
     lines += [f"{name}: Batterie schwach" for name in battery_low]
+    for name, minutes, kind in coordinator.silent_devices():
+        hint = "Batterie leer?" if kind == "fenster" else "Batterie oder Funkweg prüfen"
+        lines.append(f"{name}: meldet sich seit {_describe_minutes(minutes)} nicht ({hint})")
     offset = coordinator.clock_offset_minutes
     if offset is not None and abs(offset) > CLOCK_TOLERANCE_MINUTES:
         lines.append(f"Cube-Uhr weicht um {_describe_minutes(offset)} ab")

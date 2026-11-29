@@ -23,7 +23,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .const import (
     AUTO_REBOOT_DEFAULT_MINUTES, CLOCK_TOLERANCE_MINUTES, DEFAULT_INTERVAL, DOMAIN,
-    GREETING_REFRESH_SECONDS,
+    GREETING_REFRESH_SECONDS, SILENT_THERMOSTAT_MINUTES, SILENT_WINDOW_MINUTES,
     PLATFORMS, RADIO_DUTY_LIMIT,
 )
 from .migration import async_migrate_core_entities, format_result
@@ -466,6 +466,58 @@ class CubeCoordinator(DataUpdateCoordinator):
             }
         self.async_update_listeners()
 
+    def silent_devices(self):
+        """Devices without data for too long: (label, minutes, kind).
+
+        Thermostats report every few minutes, so one hour without data means a
+        real problem; window contacts only report on change, so 24 hours.
+        """
+        now = dt_util.now()
+        result = []
+        for serial, device in (self.data or {}).items():
+            entry = self.status_since.get(serial)
+            if entry is None or entry[0] != STATUS_NO_DATA:
+                continue
+            minutes = int((now - entry[1]).total_seconds() // 60)
+            is_window = callable(getattr(device, "is_windowshutter", None)) and device.is_windowshutter()
+            limit = SILENT_WINDOW_MINUTES if is_window else SILENT_THERMOSTAT_MINUTES
+            if minutes >= limit:
+                result.append((self.device_label(serial), minutes, "fenster" if is_window else "thermostat"))
+        return sorted(result)
+
+    def room_lock_reason(self, serial):
+        """Why the room of `serial` is locked for temperature commands, or None.
+
+        Like the eQ-3 MAX! software: while a window contact of the room has not
+        reported since the Cube started, it is unknown whether the window is
+        open, so temperature, mode, boost and vacation commands are not sent.
+        """
+        device = (self.data or {}).get(serial)
+        room_id = getattr(device, "room_id", None)
+        if room_id is None or self.cube is None:
+            return None
+        silent = [
+            self.device_label(other_serial)
+            for other_serial, other in (self.data or {}).items()
+            if getattr(other, "room_id", None) == room_id
+            and callable(getattr(other, "is_windowshutter", None)) and other.is_windowshutter()
+            and self.status_category(other_serial) == STATUS_NO_DATA
+        ]
+        if not silent:
+            return None
+        return (
+            "Fensterkontakt ohne Daten seit dem Cube-Neustart: " + ", ".join(silent)
+            + ". Fenster einmal öffnen und schließen, dann ist der Raum wieder frei."
+        )
+
+    def _ensure_room_free(self, serial, what):
+        reason = self.room_lock_reason(serial)
+        if reason:
+            raise HomeAssistantError(
+                f"„{what}“ für {self.device_label(serial)} nicht gesendet: Raum gesperrt wie in der "
+                f"MAX!-Software, weil unklar ist, ob ein Fenster offen ist. {reason}"
+            )
+
     def _room_devices_without_data(self, serial):
         """Labels of devices in the room of `serial` that have not reported yet."""
         device = (self.data or {}).get(serial) if serial else None
@@ -542,6 +594,7 @@ class CubeCoordinator(DataUpdateCoordinator):
             raise HomeAssistantError("Funkadresse oder Raum des Thermostats unbekannt")
         if isinstance(address, str):
             address = int(address.replace(":", ""), 16)
+        self._ensure_room_free(serial, "Boost")
         self._ensure_radio_budget()
         # Thermostats ignore a boost telegram without a setpoint, so send the current one.
         temperature = getattr(dev, "target_temperature", None)
@@ -627,6 +680,7 @@ class CubeCoordinator(DataUpdateCoordinator):
     async def async_set_vacation(self, serial, temperature, until):
         """Vacation mode with end time (Cube local time)."""
         address, room = self._target(serial, lambda d: d.is_thermostat() or d.is_wallthermostat())
+        self._ensure_room_free(serial, "Urlaubsmodus")
         try:
             telegram = encode_vacation(address, room, temperature, until)
         except ValueError as exc:
@@ -674,6 +728,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         return result
 
     async def async_set_target(self, serial, temperature=None, mode=None):
+        self._ensure_room_free(serial, "Temperatur/Modus")
         async with self._cube_io():
             await self.hass.async_add_executor_job(self._sync_set, serial, temperature, mode)
         await self.async_request_refresh()

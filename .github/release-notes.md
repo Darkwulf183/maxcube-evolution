@@ -1,6 +1,10 @@
-### Verbessert
-- **Verständliche Meldung, wenn der Cube einen Befehl verwirft:** Statt „Funkverbindung und Funkauslastung prüfen“ nennt sie Befehl, Gerät und den wahrscheinlichen Grund. Haben sich im Raum seit einem Cube-Neustart noch nicht alle Geräte gemeldet, werden diese aufgezählt.
-- **Sensor Befehlsfehler** zeigt als Attribute den letzten Befehl, das Gerät, die Zeit, das Ergebnis, die Funkauslastung und einen Hinweis. **Störungen** nennt Befehl und Gerät.
+### Neu
+- **Raumsperre wie in der Original-MAX!-Software:** Hat sich ein Fensterkontakt eines Raums seit dem letzten Cube-Start nicht gemeldet, sendet Evolution für diesen Raum keine Temperatur-, Modus-, Boost- oder Urlaubsbefehle. Die Meldung sagt, welcher Fensterkontakt fehlt; Abhilfe: Fenster einmal öffnen und schließen. Klima-Entitäten zeigen `raum_gesperrt` und `sperrgrund`.
+- **Funkstatus „Veraltet“** (gültig, aber nicht aktuell), wie das Funkfehler-Symbol der MAX!-Software.
+- **Geräte, die sich nicht melden:** Thermostate nach 1 Stunde, Fensterkontakte nach 24 Stunden ohne Daten erscheinen unter **Störungen** und zählen bei **Geräte mit Funkproblem**.
+
+### Geändert
+- „Keine Daten“ richtet sich wie in der MAX!-Software allein nach dem Bit „gültig“ (entspricht dem Fragezeichen).
 
 ### Installation
 HACS → ⋮ → Benutzerdefinierte Repositories → `https://github.com/Darkwulf183/maxcube-evolution` (Typ: Integration). Danach Home Assistant neu starten.

@@ -43,7 +43,8 @@
           "verknuepfungsfehler": "Verknüpfungsfehler",
           "antwortet_nicht": "Antwortet nicht",
           "verknuepfung_und_fehler": "Antwortet nicht + Verknüpfungsfehler",
-          "keine_daten": "Keine Daten"
+          "keine_daten": "Keine Daten",
+          "veraltet": "Veraltet"
         }
       }
     }

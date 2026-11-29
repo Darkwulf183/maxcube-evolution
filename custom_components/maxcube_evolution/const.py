@@ -11,3 +11,6 @@ AUTO_REBOOT_MIN_MINUTES = 5
 AUTO_REBOOT_MAX_MINUTES = 240
 # The open connection only brings L: answers; reconnect this often for H:.
 GREETING_REFRESH_SECONDS = 600
+# Devices without data for this long appear under "Störungen".
+SILENT_THERMOSTAT_MINUTES = 60
+SILENT_WINDOW_MINUTES = 24 * 60

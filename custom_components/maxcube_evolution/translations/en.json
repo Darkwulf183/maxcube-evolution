@@ -43,7 +43,8 @@
           "verknuepfungsfehler": "Link error",
           "antwortet_nicht": "Not responding",
           "verknuepfung_und_fehler": "Not responding + link error",
-          "keine_daten": "No data"
+          "keine_daten": "No data",
+          "veraltet": "Outdated"
         }
       }
     }

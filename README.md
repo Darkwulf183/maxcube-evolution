@@ -102,7 +102,7 @@ Der Cube meldet bei jeder Abfrage für jedes Gerät seine Statusbits. MAX! Cube 
 
 | Entität | Bedeutung |
 |---|---|
-| **Funkstatus** | `OK`, `Verknüpfungsfehler`, `Antwortet nicht`, `Antwortet nicht + Verknüpfungsfehler` oder `Keine Daten`. In den Attributen stehen ein Hinweis, was zu tun ist, seit wann der Zustand besteht und alle Statusbits. |
+| **Funkstatus** | `OK`, `Verknüpfungsfehler`, `Antwortet nicht`, `Antwortet nicht + Verknüpfungsfehler`, `Veraltet` oder `Keine Daten` (wie die Original-MAX!-Software: „Keine Daten“ entspricht ihrem Fragezeichen). In den Attributen stehen ein Hinweis, was zu tun ist, seit wann der Zustand besteht und alle Statusbits. |
 | **Funkverbindung** | Aus = Verknüpfungsfehler (Link-Fehler) |
 | **Fehler gemeldet** | An = Fehlerzustand, das Gerät antwortet nicht wie erwartet |
 | **Bediensperre** | Die Tasten am Gerät sind gesperrt |
@@ -111,14 +111,20 @@ Was die Zustände bedeuten:
 
 - **Verknüpfungsfehler:** Das Gerät kann mit seinen Partnern im Raum nicht richtig zusammenarbeiten. Ein Thermostat reagiert dann zum Beispiel nicht auf den Fensterkontakt, lässt sich aber weiter über den Cube steuern. Meist eine Konfigurationsfrage.
 - **Antwortet nicht:** Der Cube meldet einen Fehlerzustand für das Gerät. Batterien, Funkweg und Funkauslastung prüfen.
-- **Keine Daten:** Der Cube hat seit seinem letzten Start nichts von dem Gerät gehört. Bei Fensterkontakten ist das normal, bis das Fenster einmal geöffnet wird. Bleibt ein Thermostat so, erreicht es den Cube nicht.
+- **Veraltet:** Der Cube kennt das Gerät, hat aber zuletzt keine aktuellen Daten bekommen. Die MAX!-Software zeigt dafür das Funkfehler-Symbol.
+- **Keine Daten:** Der Cube hat seit seinem letzten Start nichts von dem Gerät gehört (in der MAX!-Software das Fragezeichen). Thermostate melden sich nach einem Neustart meist innerhalb weniger Minuten wieder. Fensterkontakte melden sich erst, wenn das Fenster einmal geöffnet oder geschlossen wird.
+- **Meldet sich nicht:** Bleibt ein Thermostat länger als **1 Stunde** oder ein Fensterkontakt länger als **24 Stunden** ohne Daten, steht er unter **Störungen** (Batterie leer oder Funkweg gestört).
+
+#### Raumsperre bei Fensterkontakt ohne Daten
+
+Wie die Original-MAX!-Software sperrt Evolution einen Raum für Temperatur, Modus, Boost und Urlaubsmodus, solange sich ein Fensterkontakt des Raums seit dem letzten Start des Cubes nicht gemeldet hat. Dann ist unklar, ob das Fenster offen ist, und der Cube verwirft solche Befehle ohnehin. Die Klima-Entitäten zeigen das mit den Attributen `raum_gesperrt` und `sperrgrund`. **Abhilfe:** Fenster einmal öffnen und schließen, dann meldet sich der Kontakt und der Raum ist frei.
 
 ### Am Cube
 
 | Entität | Bedeutung |
 |---|---|
 | **Störungen** | Alles, was Aufmerksamkeit braucht, als lesbarer Text: Geräte mit Funkproblem, schwache Batterien, falsche Cube-Uhrzeit, unbekannte Geräte, Befehlsfehler. Sonst `Keine`. |
-| **Geräte mit Funkproblem** | Anzahl der Geräte mit Verknüpfungsfehler oder Fehlerzustand. Die Attribute listen die Geräte je Zustand, dazu Geräte ohne Daten, schwache Batterien und Geräte, die der Cube meldet, aber nicht kennt (verwaiste Geräte). |
+| **Geräte mit Funkproblem** | Anzahl der Geräte mit Verknüpfungsfehler, Fehlerzustand, veralteten Daten oder die sich zu lange nicht melden. Die Attribute listen die Geräte je Zustand, dazu Geräte ohne Daten, schwache Batterien und Geräte, die der Cube meldet, aber nicht kennt (verwaiste Geräte). |
 | **Cube-Uhrzeit** | Die Uhr des Cubes, mit der Abweichung in Minuten als Attribut |
 
 ### Was hilft

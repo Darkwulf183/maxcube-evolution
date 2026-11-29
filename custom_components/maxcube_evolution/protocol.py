@@ -403,8 +403,9 @@ STATUS_NO_DATA = "keine_daten"
 STATUS_LINK = "verknuepfungsfehler"
 STATUS_ERROR = "antwortet_nicht"
 STATUS_LINK_AND_ERROR = "verknuepfung_und_fehler"
-STATUS_OPTIONS = [STATUS_OK, STATUS_LINK, STATUS_ERROR, STATUS_LINK_AND_ERROR, STATUS_NO_DATA]
-PROBLEM_STATES = {STATUS_LINK, STATUS_ERROR, STATUS_LINK_AND_ERROR}
+STATUS_OUTDATED = "veraltet"
+STATUS_OPTIONS = [STATUS_OK, STATUS_LINK, STATUS_ERROR, STATUS_LINK_AND_ERROR, STATUS_OUTDATED, STATUS_NO_DATA]
+PROBLEM_STATES = {STATUS_LINK, STATUS_ERROR, STATUS_LINK_AND_ERROR, STATUS_OUTDATED}
 
 STATUS_HINTS = {
     STATUS_OK: "Keine Störung gemeldet.",
@@ -424,6 +425,11 @@ STATUS_HINTS = {
         "auch mit seinen Partnern im Raum nicht zusammenarbeiten. Batterien prüfen, sonst "
         "Gerät löschen und neu anlernen."
     ),
+    STATUS_OUTDATED: (
+        "Veraltet: Der Cube kennt das Gerät, hat aber zuletzt keine aktuellen Daten von ihm "
+        "bekommen (die MAX!-Software zeigt dafür das Funkfehler-Symbol). Batterien und Funkweg "
+        "prüfen, dann Aufwecken."
+    ),
     STATUS_NO_DATA: (
         "Keine Statusdaten: Der Cube hat von diesem Gerät seit seinem letzten Start nichts "
         "gehört. Bei Fensterkontakten normal, bis das Fenster einmal geöffnet wird. "
@@ -433,13 +439,17 @@ STATUS_HINTS = {
 
 
 def classify_status(status: "DeviceStatus | None") -> str:
-    """One state per device, following the pictograms of MAX! Home Automation
-    (ok, link error, error, error + link error) plus "no data".
+    """One state per device, like the eQ-3 MAX! software and MAX! Home Automation.
+
+    The MAX! software (DeviceStateSerializer) takes "valid" (0x10) and
+    "initialized" (0x02): not valid -> NotInitialized (question mark, no data
+    since the Cube started), valid but not initialized -> OutOfDate, both ->
+    Valid. The error and link-error bits give the radio state on top.
 
     The "gateway known" bit is not used: right after a Cube restart it can be
-    clear for devices that work fine, and MAX! Home Automation does not show it.
+    clear for devices that work fine, and neither program shows it.
     """
-    if status is None or not (status.valid or status.initialized or status.error or status.link_error):
+    if status is None or not status.valid:
         return STATUS_NO_DATA
     if status.error and status.link_error:
         return STATUS_LINK_AND_ERROR
@@ -447,6 +457,8 @@ def classify_status(status: "DeviceStatus | None") -> str:
         return STATUS_LINK
     if status.error:
         return STATUS_ERROR
+    if not status.initialized:
+        return STATUS_OUTDATED
     return STATUS_OK
 
 

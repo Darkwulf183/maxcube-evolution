@@ -154,3 +154,17 @@ for raw, expected in (("1219", "ok"), ("1259", "verknuepfungsfehler"), ("1a19", 
     assert proto.classify_status(proto.decode_status_flags(int(raw[:2], 16), int(raw[2:], 16))) == expected, raw
 print("ok: clock, set-time telegram and status classification")
 print("ALL OK 2")
+
+
+# Classification like the eQ-3 MAX! software (valid 0x10, initialized 0x02).
+from custom_components.maxcube_evolution.protocol import (  # noqa: E402
+    STATUS_NO_DATA as _ND, STATUS_OK as _OK, STATUS_OUTDATED as _OUT, STATUS_LINK as _LK,
+    classify_status as _cls, decode_status_flags as _dec,
+)
+assert _cls(_dec(0x12, 0x19)) == _OK
+assert _cls(_dec(0x10, 0x10)) == _OUT, "valid but not initialized -> outdated"
+assert _cls(_dec(0x08, 0x40)) == _ND, "not valid -> no data, whatever else is set"
+assert _cls(_dec(0x00, 0x00)) == _ND
+assert _cls(_dec(0x12, 0x59)) == _LK
+print("ok: classification like the MAX! software")
+print("ALL OK")

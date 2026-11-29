@@ -101,7 +101,12 @@ class CubeClimate(CubeEntity,ClimateEntity):
         return PRESET_NONE
     @property
     def extra_state_attributes(self):
-        return {"valve_position":self.device.valve_position} if self.device.is_thermostat() else {}
+        attrs = {"valve_position":self.device.valve_position} if self.device.is_thermostat() else {}
+        reason = self.coordinator.room_lock_reason(self.serial)
+        attrs["raum_gesperrt"] = reason is not None
+        if reason:
+            attrs["sperrgrund"] = reason
+        return attrs
     async def async_set_temperature(self,**kwargs):
         if ATTR_TEMPERATURE in kwargs:
             await self.coordinator.async_set_target(self.serial,kwargs[ATTR_TEMPERATURE],None)

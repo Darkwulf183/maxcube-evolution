@@ -488,3 +488,55 @@ asyncio.run(co_e.async_boost("KEQ0000001"))
 assert co_e.last_command["ergebnis"] == "OK" and co_e.command_error is False
 print("ok: discarded command explained with device and reason")
 print("ALL OK")
+
+
+# Room lock like the MAX! software: a window contact without data locks the room.
+class FakeWindow:
+    serial = "KEQ0000077"; rf_address = "0a0a0a"; room_id = 1; type = 4; name = "Fenster"; is_open = False
+
+    def is_thermostat(self):
+        return False
+
+    def is_wallthermostat(self):
+        return False
+
+    def is_windowshutter(self):
+        return True
+
+
+sent_targets = []
+co_l = integ.CubeCoordinator(Hass(), entry)
+co_l.cube = ReadAlongCube()
+co_l.cube.room_by_id = lambda rid: types.SimpleNamespace(name="Bad")
+co_l.cube.set_temperature_mode = lambda *a: sent_targets.append(a) or True
+co_l.data = {"KEQ0000001": FakeDevice(), "KEQ0000077": FakeWindow()}
+reason = co_l.room_lock_reason("KEQ0000001")
+assert reason and "Bad Fenster" in reason, reason
+for call in (lambda: co_l.async_set_target("KEQ0000001", 21.0, 1), lambda: co_l.async_boost("KEQ0000001")):
+    try:
+        asyncio.run(call())
+        raise AssertionError("locked room must refuse")
+    except HomeAssistantError as exc:
+        assert "Raum gesperrt" in str(exc) and "Fenster einmal öffnen" in str(exc), exc
+assert sent_targets == [], "nothing sent to the Cube"
+# The window reports -> room free again.
+from custom_components.maxcube_evolution.protocol import decode_status_flags as _flags  # noqa: E402
+co_l.cube.status_of = lambda d: _flags(0x12, 0x10)
+assert co_l.room_lock_reason("KEQ0000001") is None
+asyncio.run(co_l.async_set_target("KEQ0000001", 21.0, 1))
+assert len(sent_targets) == 1, "sent once the window contact has reported"
+print("ok: room with silent window contact is locked, nothing sent")
+
+# Devices silent for too long appear with a hint.
+import datetime as _dt2  # noqa: E402
+co_l.cube.status_of = lambda d: None
+co_l.status_since = {
+    "KEQ0000001": ("keine_daten", integ.dt_util.now() - _dt2.timedelta(minutes=90)),
+    "KEQ0000077": ("keine_daten", integ.dt_util.now() - _dt2.timedelta(hours=3)),
+}
+silent = co_l.silent_devices()
+assert [s[0] for s in silent] == ["Bad Wand"], silent  # window: 3 h is still normal
+co_l.status_since["KEQ0000077"] = ("keine_daten", integ.dt_util.now() - _dt2.timedelta(hours=25))
+assert len(co_l.silent_devices()) == 2
+print("ok: silent thermostat after 1 h, silent window contact after 24 h")
+print("ALL OK")
