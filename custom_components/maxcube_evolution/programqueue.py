@@ -46,7 +46,7 @@ class ProgramQueue:
         self._store = Store(self.hass, STORAGE_VERSION, f"{DOMAIN}.programs.{coordinator.entry.entry_id}")
         self.items: dict[str, dict] = {}
         self.sending: str | None = None
-        self.last_sent = 0.0
+        self.last_sent: float | None = None
         self.last_error: str | None = None
         self._task = None
 
@@ -162,7 +162,7 @@ class ProgramQueue:
         co = self.coordinator
         if not self.items or co.relay_active:
             return False
-        if time.monotonic() - self.last_sent < MIN_GAP_SECONDS:
+        if self.last_sent is not None and time.monotonic() - self.last_sent < MIN_GAP_SECONDS:
             return False
         if co.duty_cycle is not None and co.duty_cycle >= PROGRAM_DUTY_LIMIT:
             return False
