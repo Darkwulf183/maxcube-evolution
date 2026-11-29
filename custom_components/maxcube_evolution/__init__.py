@@ -26,7 +26,10 @@ from .const import (
     GREETING_REFRESH_SECONDS, SILENT_THERMOSTAT_MINUTES, SILENT_WINDOW_MINUTES,
     PLATFORMS, RADIO_DUTY_LIMIT,
 )
-from .migration import async_migrate_core_entities, format_result
+from .migration import (
+    async_migrate_core_entities, async_return_entities_to_core, format_result,
+    format_return_result,
+)
 _LOGGER = logging.getLogger(__name__)
 
 class CubeCoordinator(DataUpdateCoordinator):
@@ -733,6 +736,22 @@ class CubeCoordinator(DataUpdateCoordinator):
             format_result(result),
             title="MAX! Cube Evolution – Übernahme aus der Core-Integration",
             notification_id=f"{DOMAIN}_migration_{self.entry.entry_id}",
+        )
+        return result
+
+    async def async_return_to_core(self):
+        """Give the taken-over entity IDs back to the core integration "maxcube"."""
+        result = await async_return_entities_to_core(self.hass, self.entry.entry_id)
+        if result.returned:
+            data = {k: v for k, v in self.entry.data.items()
+                    if k not in ("core_migrated_at", "core_migrated_count")}
+            self.hass.config_entries.async_update_entry(self.entry, data=data)
+            self.async_update_listeners()
+        persistent_notification.async_create(
+            self.hass,
+            format_return_result(result),
+            title="MAX! Cube Evolution – Rückgabe an die Core-Integration",
+            notification_id=f"{DOMAIN}_return_{self.entry.entry_id}",
         )
         return result
 

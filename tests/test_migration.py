@@ -73,6 +73,19 @@ class FakeEntityRegistry:
     def async_remove(self, entity_id):
         self.entities.pop(entity_id, None)
 
+    def async_get_or_create(self, domain, platform, unique_id, *, suggested_object_id=None, **kw):
+        existing = self.async_get_entity_id(domain, platform, unique_id)
+        if existing:
+            return self.entities[existing]
+        entity_id = f"{domain}.{suggested_object_id}"
+        n = 2
+        while entity_id in self.entities or self.hass.states.get(entity_id) is not None:
+            entity_id = f"{domain}.{suggested_object_id}_{n}"
+            n += 1
+        entry = RegistryEntry(entity_id, unique_id, platform)
+        self.entities[entity_id] = entry
+        return entry
+
     def async_update_entity(self, entity_id, *, new_entity_id=None, name=None, icon=None,
                             area_id=None, aliases=None, labels=None, hidden_by=None):
         old = self.entities[entity_id]
@@ -169,4 +182,26 @@ REG.async_remove("climate.fremder_cube")
 res3 = asyncio.run(mig.async_migrate_core_entities(hass, "E1", known))
 assert mig.format_result(res3).startswith("Es wurden keine")
 print("ok: nothing-found message")
+# 5. Give the entities back to the core integration
+REG.add(RegistryEntry("binary_sensor.bad_thermostat_link", "KEQ0000001_link", D, config_entry_id="E1"))
+hass.config.components.add("maxcube")
+try:
+    asyncio.run(mig.async_return_entities_to_core(hass, "E1"))
+    raise AssertionError("refused while core is loaded")
+except HomeAssistantError:
+    pass
+hass.config.components.discard("maxcube")
+# Our entities are loaded and still have states under the old IDs right after the rename.
+for eid in ("climate.bad_thermostat", "binary_sensor.bad_thermostat_battery",
+            "binary_sensor.bad_fenster", "binary_sensor.bad_fenster_battery"):
+    hass.states.states[eid] = {"state": "on"}
+back = asyncio.run(mig.async_return_entities_to_core(hass, "E1"))
+print(mig.format_return_result(back))
+assert len(back.returned) == 4 and not back.skipped, back
+core = REG.entities["climate.bad_thermostat"]
+assert core.platform == "maxcube" and core.unique_id == "KEQ0000001", core
+assert core.name == "Bad" and core.area_id == "bad" and core.aliases == frozenset({"Badheizung"}), core
+assert REG.entities["climate.bad_thermostat_evolution"].platform == D
+assert REG.entities["binary_sensor.bad_thermostat_link"].platform == D, "own extra sensors untouched"
+print("ok: entity IDs handed back to the core integration with customisations")
 print("ALL OK")

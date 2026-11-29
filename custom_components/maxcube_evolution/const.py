@@ -14,3 +14,5 @@ GREETING_REFRESH_SECONDS = 600
 # Devices without data for this long appear under "Störungen".
 SILENT_THERMOSTAT_MINUTES = 60
 SILENT_WINDOW_MINUTES = 24 * 60
+# Pressing "zurückgeben" twice within this time hands the entities back.
+RETURN_CONFIRM_SECONDS = 60

@@ -450,7 +450,6 @@ asyncio.run(co_c.async_migrate_core())
 assert btn.available and co_c.core_migrated_at is None, "nothing found: button stays usable"
 asyncio.run(co_c.async_migrate_core())
 assert co_c.core_migrated_at and entry_c.data["core_migrated_count"] == 1
-assert not btn.available, "button disabled after a successful takeover"
 try:
     asyncio.run(co_c.async_migrate_core())
     raise AssertionError("a second takeover must be refused")
@@ -458,6 +457,29 @@ except HomeAssistantError as exc:
     assert "bereits" in str(exc)
 assert len(runs) == 2
 print("ok: core takeover only once")
+
+# After the takeover the same button gives back, but only after unlocking it.
+from custom_components.maxcube_evolution.migration import ReturnResult  # noqa: E402
+returns = []
+
+
+async def fake_return(hass, entry_id):
+    returns.append(entry_id)
+    return ReturnResult(returned=[("climate.a", "climate.a_evolution")])
+
+integ.async_return_entities_to_core = fake_return
+btn.hass = co_c.hass
+btn.async_write_ha_state = lambda: None
+assert btn.available and btn.name == "Entitäten an Core-Integration zurückgeben"
+asyncio.run(btn.async_press())
+assert returns == [] and btn.name == "Rückgabe bestätigen: erneut drücken", "first press only unlocks"
+btn._armed_until -= 61
+assert btn.name == "Entitäten an Core-Integration zurückgeben", "unlock expires"
+asyncio.run(btn.async_press())
+asyncio.run(btn.async_press())
+assert returns == ["EC"], returns
+assert co_c.core_migrated_at is None and btn.name == "Entitäten aus Core-Integration übernehmen"
+print("ok: give back needs unlock + second press, then the button takes over again")
 print("ALL OK")
 
 

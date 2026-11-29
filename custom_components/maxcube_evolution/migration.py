@@ -137,3 +137,101 @@ def format_result(result: MigrationResult) -> str:
         lines.append(f"**Übersprungen: {len(result.skipped)}**")
         lines += [f"- `{entity_id}`: {reason}" for entity_id, reason in result.skipped]
     return "\n".join(lines)
+
+
+# --- Hand the entities back to the core integration -------------------------
+
+RETURN_SUFFIX = "_evolution"
+
+
+@dataclass
+class ReturnResult:
+    returned: list[tuple[str, str]] = field(default_factory=list)  # (entity id, our new id)
+    skipped: list[tuple[str, str]] = field(default_factory=list)  # (entity id, reason)
+
+
+def _core_unique_id(unique_id: str) -> bool:
+    """Unique IDs the core integration uses as well: serial, serial_battery."""
+    serial = serial_from_unique_id(unique_id)
+    return len(serial) == 10 and serial.isalnum()
+
+
+async def async_return_entities_to_core(hass: HomeAssistant, config_entry_id: str) -> ReturnResult:
+    """Undo the takeover: give the entity IDs back to the core integration.
+
+    For every climate entity, window contact and battery sensor of this Cube
+    whose unique ID the core integration uses too, this integration's entity is
+    renamed to "<entity_id>_evolution" and a registry entry of the core platform
+    "maxcube" is created with the old entity ID (and the user's name, icon,
+    area, aliases, labels). When the core integration is set up again in YAML
+    it finds these entries by unique ID and keeps the entity IDs, so
+    automations, dashboards and the history continue. Registry only.
+    """
+    if CORE_DOMAIN in hass.config.components:
+        raise HomeAssistantError(
+            "Die Core-Integration „maxcube“ ist schon aktiv. Bitte den Abschnitt „maxcube:“ "
+            "wieder aus der configuration.yaml entfernen, Home Assistant neu starten, die "
+            "Rückgabe ausführen und erst danach „maxcube:“ wieder eintragen."
+        )
+    registry = er.async_get(hass)
+    result = ReturnResult()
+    ours = sorted(
+        (
+            entry for entry in registry.entities.values()
+            if entry.config_entry_id == config_entry_id and entry.platform == DOMAIN
+            and entry.domain in MIGRATABLE_DOMAINS and _core_unique_id(entry.unique_id)
+        ),
+        key=lambda entry: entry.entity_id,
+    )
+    for entry in ours:
+        entity_id = entry.entity_id
+        if registry.async_get_entity_id(entry.domain, CORE_DOMAIN, entry.unique_id):
+            result.skipped.append((entity_id, "es gibt schon einen Eintrag der Core-Integration"))
+            continue
+        object_id = entity_id.split(".", 1)[1]
+        new_id = f"{entry.domain}.{object_id}{RETURN_SUFFIX}"
+        customisations = _copied_fields(registry, entry)
+        try:
+            registry.async_update_entity(entity_id, new_entity_id=new_id)
+        except ValueError as exc:
+            result.skipped.append((entity_id, f"Umbenennen fehlgeschlagen: {exc}"))
+            continue
+        # Home Assistant moves the state to the new ID a moment later; until
+        # then the old state would block the ID for the core entry.
+        if hass.states.get(entity_id) is not None:
+            hass.states.async_remove(entity_id)
+        core = registry.async_get_or_create(
+            entry.domain, CORE_DOMAIN, entry.unique_id, suggested_object_id=object_id
+        )
+        if core.entity_id != entity_id:
+            # Should not happen (the ID was just freed); undo to stay consistent.
+            registry.async_remove(core.entity_id)
+            registry.async_update_entity(new_id, new_entity_id=entity_id)
+            result.skipped.append((entity_id, "Entitäts-ID ließ sich nicht freigeben"))
+            continue
+        if customisations:
+            registry.async_update_entity(core.entity_id, **customisations)
+        result.returned.append((entity_id, new_id))
+        _LOGGER.info("Returned %s to the core integration (ours is now %s)", entity_id, new_id)
+    return result
+
+
+def format_return_result(result: ReturnResult) -> str:
+    if not result.returned and not result.skipped:
+        return "Es wurden keine Entitäten gefunden, die die Core-Integration übernehmen könnte."
+    lines = []
+    if result.returned:
+        lines.append(f"**Zurückgegeben: {len(result.returned)}**")
+        lines += [f"- `{old}` (Evolution jetzt `{ours}`)" for old, ours in result.returned]
+        lines += [
+            "",
+            "**Nächste Schritte:** MAX! Cube Evolution unter Einstellungen → Geräte & Dienste "
+            "löschen, `maxcube:` wieder in die configuration.yaml eintragen und Home Assistant "
+            "neu starten. Die Core-Integration übernimmt dann die alten Entitäts-IDs.",
+        ]
+    if result.skipped:
+        if lines:
+            lines.append("")
+        lines.append(f"**Übersprungen: {len(result.skipped)}**")
+        lines += [f"- `{entity_id}`: {reason}" for entity_id, reason in result.skipped]
+    return "\n".join(lines)

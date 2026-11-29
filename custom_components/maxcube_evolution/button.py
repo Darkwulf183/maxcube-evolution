@@ -1,7 +1,10 @@
 """On-demand thermostat configuration reads and Cube maintenance actions."""
+import time
+
+from homeassistant.components import persistent_notification
 from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
 from homeassistant.const import EntityCategory
-from .const import DOMAIN
+from .const import DOMAIN, RETURN_CONFIRM_SECONDS
 from .entity import CubeEntity, CubeHubEntity
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -146,26 +149,45 @@ class RebootButton(CubeHubEntity, ButtonEntity):
 
 
 class MigrateCoreButton(CubeHubEntity, ButtonEntity):
-    """Take over entity IDs of the legacy core integration "maxcube".
+    """Take over entity IDs of the legacy core integration "maxcube", or give
+    them back.
 
-    Only edits the entity registry; nothing is sent to the Cube. Usable once:
-    after a run that took over entities the button becomes unavailable. A run
-    that found nothing leaves it usable.
+    Before a takeover the button takes the orphaned core entities over (once).
+    After a takeover it becomes "give back": the first press only unlocks it
+    (name changes, a notification explains what will happen), a second press
+    within RETURN_CONFIRM_SECONDS hands the entity IDs back to the core
+    integration. Only edits the entity registry; nothing is sent to the Cube.
     """
 
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_name = "Entitäten aus Core-Integration übernehmen"
-    _attr_icon = "mdi:database-import"
 
     def __init__(self, coordinator):
         super().__init__(coordinator)
         self._attr_unique_id = f"{coordinator.cube_device_id}_migrate_core"
+        self._armed_until = None
+
+    @property
+    def _armed(self):
+        return self._armed_until is not None and time.monotonic() < self._armed_until
+
+    @property
+    def name(self):
+        if not self.coordinator.core_migrated_at:
+            return "Entitäten aus Core-Integration übernehmen"
+        if self._armed:
+            return "Rückgabe bestätigen: erneut drücken"
+        return "Entitäten an Core-Integration zurückgeben"
+
+    @property
+    def icon(self):
+        if not self.coordinator.core_migrated_at:
+            return "mdi:database-import"
+        return "mdi:alert-circle" if self._armed else "mdi:database-export"
 
     @property
     def available(self):
-        # Registry-only action: usable even while the Cube is unreachable,
-        # but only until it has taken over entities once.
-        return not self.coordinator.core_migrated_at
+        # Registry-only action: usable even while the Cube is unreachable.
+        return True
 
     @property
     def extra_state_attributes(self):
@@ -173,7 +195,32 @@ class MigrateCoreButton(CubeHubEntity, ButtonEntity):
         return {
             "uebernommen_am": co.core_migrated_at,
             "uebernommene_entitaeten": co.entry.data.get("core_migrated_count"),
+            "naechster_druck": (
+                "übernehmen" if not co.core_migrated_at
+                else "zurückgeben (bestätigt)" if self._armed else "Rückgabe freischalten"
+            ),
         }
 
     async def async_press(self):
-        await self.coordinator.async_migrate_core()
+        co = self.coordinator
+        if not co.core_migrated_at:
+            await co.async_migrate_core()
+            return
+        if not self._armed:
+            self._armed_until = time.monotonic() + RETURN_CONFIRM_SECONDS
+            persistent_notification.async_create(
+                self.hass,
+                "Die Taste ist für die **Rückgabe an die Core-Integration** freigeschaltet. "
+                f"Innerhalb von {RETURN_CONFIRM_SECONDS} Sekunden **erneut drücken**, um sie auszuführen.\n\n"
+                "Dabei werden die Entitäten von MAX! Cube Evolution in `…_evolution` umbenannt und "
+                "die bisherigen Entitäts-IDs für die Core-Integration `maxcube` reserviert. Danach "
+                "MAX! Cube Evolution löschen, `maxcube:` in die configuration.yaml eintragen und neu "
+                "starten.",
+                title="MAX! Cube Evolution – Rückgabe freigeschaltet",
+                notification_id=f"{DOMAIN}_return_{co.entry.entry_id}",
+            )
+            self.async_write_ha_state()
+            return
+        self._armed_until = None
+        await co.async_return_to_core()
+        self.async_write_ha_state()

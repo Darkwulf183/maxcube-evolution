@@ -191,6 +191,16 @@ Danach heißen die Entitäten wieder wie vorher, z. B. `climate.bad_thermostat`.
 
 Übernommen werden Klima-Entitäten, Fensterkontakte und Batteriesensoren. Die Taste ändert nur die Entitäts-Registry von Home Assistant und sendet nichts an den Cube. Sie lässt sich **einmal** nutzen: Sobald sie Entitäten übernommen hat, ist sie gesperrt; ihre Attribute zeigen, wann und wie viele übernommen wurden. Findet sie nichts, bleibt sie frei. Ein Backup vorher ist trotzdem empfehlenswert.
 
+### Zurück zur Core-Integration
+
+Nach einer Übernahme heißt dieselbe Taste **Entitäten an Core-Integration zurückgeben**. Sie ist abgesichert:
+
+1. **Erster Druck:** Die Taste wird nur freigeschaltet. Ihr Name wechselt auf „Rückgabe bestätigen: erneut drücken“, eine Benachrichtigung erklärt, was passiert.
+2. **Zweiter Druck innerhalb von 60 Sekunden:** Die Entitäten von Evolution werden in `…_evolution` umbenannt, die bisherigen Entitäts-IDs (mit Name, Symbol, Bereich, Aliassen, Labels) für die Core-Integration `maxcube` reserviert.
+3. MAX! Cube Evolution unter Einstellungen → Geräte & Dienste **löschen**, `maxcube:` wieder in die `configuration.yaml` eintragen und Home Assistant **neu starten**.
+
+Die Core-Integration nutzt dann wieder die alten Entitäts-IDs; Automationen, Dashboards und der Verlauf laufen weiter. Danach steht die Taste wieder auf „übernehmen“.
+
 ## Dienste
 
 | Dienst | Wirkung |
