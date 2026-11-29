@@ -123,6 +123,22 @@ mod("homeassistant.helpers.update_coordinator", DataUpdateCoordinator=DataUpdate
 mod("homeassistant.components")
 sys.modules["homeassistant.components"].persistent_notification = sys.modules["homeassistant.components.persistent_notification"]
 mod("homeassistant.components.switch", SwitchEntity=object)
+
+
+class FakeStore:
+    saved = {}
+
+    def __init__(self, hass, version, key):
+        self.key = key
+
+    async def async_load(self):
+        return FakeStore.saved.get(self.key)
+
+    def async_delay_save(self, data_func, delay=0):
+        FakeStore.saved[self.key] = data_func()
+
+
+mod("homeassistant.helpers.storage", Store=FakeStore)
 mod("homeassistant.components.climate", ClimateEntity=object, ClimateEntityFeature=ClimateEntityFeature,
     HVACMode=HVACMode, HVACAction=HVACAction, PRESET_NONE="none", PRESET_BOOST="boost",
     PRESET_COMFORT="comfort", PRESET_ECO="eco", PRESET_AWAY="away")
@@ -248,6 +264,10 @@ class SetupHass(Hass):
     data = {}
     config_entries = Entries()
     services = Services()
+
+    def async_create_background_task(self, coro, name):
+        coro.close()
+        return None
 
 
 async def fake_first_refresh(self):

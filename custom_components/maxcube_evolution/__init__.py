@@ -14,6 +14,7 @@ from .protocol import (
 )
 from homeassistant.util import dt as dt_util
 from .cube import EvolutionCube
+from .weekprogram import decode_program, to_editor
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant
@@ -61,6 +62,9 @@ class CubeCoordinator(DataUpdateCoordinator):
         self.cube_device_id = entry.data.get("cube_serial") or entry.entry_id
         # Device registry id of the Cube device (set in async_setup_entry).
         self.cube_registry_id = None
+        # Week programs: queue of days to send and days already sent.
+        self.program_queue = None
+        self.sent_programs = {}
         # Maintenance mode: Home Assistant relays the MAX! software to the Cube.
         self.relay = None
         self.relay_active = False
@@ -474,6 +478,63 @@ class CubeCoordinator(DataUpdateCoordinator):
             }
         self.async_update_listeners()
 
+    # --- week programs ------------------------------------------------------
+    def room_thermostat(self, room_id):
+        """Serial of a thermostat in the room (wall thermostat first), or None."""
+        candidates = [
+            (0 if device.is_wallthermostat() else 1, serial)
+            for serial, device in (self.data or {}).items()
+            if getattr(device, "room_id", None) == room_id
+            and (device.is_thermostat() or device.is_wallthermostat())
+        ]
+        return min(candidates)[1] if candidates else None
+
+    def remember_program(self, room_id, day, points):
+        """Program just sent; shown until the Cube's own data confirms it."""
+        self.sent_programs.setdefault(room_id, {})[day] = list(points)
+
+    def room_program(self, room_id):
+        """Week program of a room as {day: [(until, temp), ...]} or None."""
+        serial = self.room_thermostat(room_id)
+        if serial is None or self.cube is None:
+            return None
+        address = str(getattr(self.data[serial], "rf_address", "") or "").upper()
+        raw = getattr(self.cube, "config_raw", {}).get(address)
+        program = decode_program(raw) if raw else None
+        sent = self.sent_programs.get(room_id, {})
+        if program is not None:
+            for day, points in list(sent.items()):
+                if program.get(day) == points:
+                    sent.pop(day)  # the Cube has it now
+                else:
+                    program[day] = points
+        elif sent:
+            program = dict(sent)
+        return program
+
+    def rooms_overview(self):
+        """Rooms with thermostats for the week program editor."""
+        rooms = {}
+        for serial, device in (self.data or {}).items():
+            room_id = getattr(device, "room_id", None)
+            if room_id is None or not (device.is_thermostat() or device.is_wallthermostat()):
+                continue
+            entry = rooms.setdefault(room_id, {"id": room_id, "devices": []})
+            entry["devices"].append(self.device_label(serial))
+        result = []
+        for room_id, entry in sorted(rooms.items()):
+            room = self.cube.room_by_id(room_id) if self.cube is not None else None
+            serial = self.room_thermostat(room_id)
+            program = self.room_program(room_id)
+            result.append({
+                **entry,
+                "name": room.name if room else f"Raum {room_id}",
+                "program": {day: to_editor(points) for day, points in program.items()} if program else None,
+                "pending": self.program_queue.pending(room_id) if self.program_queue else {},
+                "locked": self.room_lock_reason(serial) if serial else None,
+            })
+        return result
+
     def silent_devices(self):
         """Devices without data for too long: (label, minutes, kind).
 
@@ -849,6 +910,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     coordinator.cube_registry_id = cube_device.id
     await _async_register_static(hass)
+    from .programqueue import ProgramQueue
+    coordinator.program_queue = ProgramQueue(coordinator)
+    await coordinator.program_queue.async_load()
+    coordinator.program_queue.start()
+    if getattr(hass, "http", None) is not None:
+        from .frontend import async_setup_frontend
+        await async_setup_frontend(hass)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Device actions: explicit services, no automatic reboot.
@@ -878,6 +946,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if ok:
         coordinator = hass.data[DOMAIN].pop(entry.entry_id)
         await coordinator.async_set_maintenance(False)
+        if coordinator.program_queue is not None:
+            await coordinator.program_queue.stop()
         if coordinator.cube:
             await hass.async_add_executor_job(coordinator.cube.disconnect)
         if not hass.data[DOMAIN]:

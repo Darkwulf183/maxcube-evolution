@@ -6,7 +6,10 @@
   ],
   "config_flow": true,
   "dependencies": [
-    "http"
+    "frontend",
+    "http",
+    "panel_custom",
+    "websocket_api"
   ],
   "documentation": "https://github.com/Darkwulf183/maxcube-evolution",
   "integration_type": "hub",
@@ -18,5 +21,5 @@
   "requirements": [
     "maxcube-api>=0.4.3"
   ],
-  "version": "0.7.9"
+  "version": "0.8.0"
 }

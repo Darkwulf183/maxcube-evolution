@@ -26,6 +26,7 @@ async def async_setup_entry(hass,entry,async_add_entities):
         CubeRadioProblems(co),
         CubeDisturbances(co),
         CubeClock(co),
+        ProgramQueueSensor(co),
     ] + [CubeRadioStatus(co, serial) for serial in co.data])
 
 class CubeValve(CubeEntity,SensorEntity):
@@ -238,3 +239,38 @@ class CubeClock(CubeHubEntity, SensorEntity):
     @property
     def extra_state_attributes(self):
         return {"abweichung_minuten": self.coordinator.clock_offset_minutes}
+
+
+class ProgramQueueSensor(CubeHubEntity, SensorEntity):
+    """Week program days still waiting to be sent, with the estimated time."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_name = "Wochenprogramm ausstehend"
+    _attr_icon = "mdi:calendar-sync"
+    _attr_native_unit_of_measurement = "Tage"
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{_cube_base(coordinator)}_program_queue"
+
+    @property
+    def available(self):
+        return True
+
+    @property
+    def native_value(self):
+        queue = self.coordinator.program_queue
+        return len(queue.items) if queue else 0
+
+    @property
+    def extra_state_attributes(self):
+        queue = self.coordinator.program_queue
+        if queue is None:
+            return {}
+        eta = queue.eta_seconds()
+        return {
+            "funkbefehle": queue.telegrams_left,
+            "restzeit_minuten": round(eta / 60),
+            "wird_gesendet": queue.sending,
+            "letzter_fehler": queue.last_error,
+        }

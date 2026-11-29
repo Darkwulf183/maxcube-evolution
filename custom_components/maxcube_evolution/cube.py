@@ -7,6 +7,7 @@ temperatures from them; this subclass additionally keeps the per-device status
 bits (link error, error, initialized, ...) and the Cube's duty cycle and free
 memory slots. No extra connection and no radio traffic.
 """
+import base64
 import logging
 import time
 
@@ -28,6 +29,8 @@ class EvolutionCube(MaxCube):
         # Devices the Cube reports in L: but does not list in its M: data
         # (MAX! Home Automation calls them orphaned / faulty).
         self.unknown_addresses = []
+        # Raw C: data per RF address (upper-case hex), e.g. for week programs.
+        self.config_raw = {}
         super().__init__(host, port)
 
     def parse_h_message(self, message):
@@ -44,6 +47,14 @@ class EvolutionCube(MaxCube):
             self.cube_time_received = time.monotonic()
         except Exception:
             _LOGGER.debug("Could not read clock from H: %s", message, exc_info=True)
+
+    def parse_c_message(self, message):
+        super().parse_c_message(message)
+        try:
+            address, encoded = message.split(",", 1)
+            self.config_raw[address.strip().upper()] = base64.b64decode(encoded.strip())
+        except Exception:  # diagnostics/program data must never break the update
+            _LOGGER.debug("Could not keep C: data %s", message[:20], exc_info=True)
 
     def parse_l_message(self, message):
         super().parse_l_message(message)

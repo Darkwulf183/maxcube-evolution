@@ -26,6 +26,7 @@ Home-Assistant-Integration für das **eQ-3 MAX! Cube LAN Gateway** mit Heizkörp
 - **Diagnose herunterladen** mit allen Statusdaten für die Fehlersuche
 - **Automatische Suche** des Cubes im Netzwerk. Ein über die Suche eingerichteter Cube wird nach einem IP-Wechsel (DHCP) wiedergefunden, und die neue Adresse wird gespeichert.
 - **Tasten am Cube:** Neustart, Uhrzeit setzen, Fehler zurücksetzen; dazu Dienste zum Neuverbinden und Neustarten
+- **Wochenprogramm grafisch bearbeiten:** eigene Seite in der Seitenleiste und Dashboard-Karte, Blöcke mit der Maus ziehen (5 Minuten genau) oder per Schieberegler, schonende Übertragung über eine Warteschlange
 - **Automatischer Neustart:** startet den Cube per UDP neu, wenn er eine einstellbare Zeit nicht erreichbar war
 - **Wartungsmodus:** Home Assistant vermittelt die MAX!-Software zum Cube, damit beide gleichzeitig laufen können (z. B. zum Anlernen)
 - **Übernahme aus der Core-Integration**: Entitäts-IDs, Automationen, Dashboards und Verlauf bleiben erhalten
@@ -91,6 +92,41 @@ data:
   end_time: "2026-12-27 18:00:00"
   temperature: 12
 ```
+
+## Wochenprogramm
+
+Die Thermostate speichern ihr Wochenprogramm selbst und heizen im Automatikmodus danach, auch wenn Home Assistant oder der Cube einmal ausfallen. MAX! Cube Evolution bearbeitet dieses Programm **pro Raum** (wie die Original-MAX!-Software): alle Thermostate eines Raums bekommen dasselbe Programm.
+
+### Bedienen
+
+- **Seitenleiste → MAX! Wochenprogramm:** alle Räume als Reiter, je Raum eine Wochenansicht wie bei der Fritz!Box.
+  - **Ziehen:** die Grenze zwischen zwei Blöcken mit der Maus (oder dem Finger) verschieben, in 5-Minuten-Schritten.
+  - **Klick auf einen Block:** Von/Bis und Temperatur (0,5 °C genau) einstellen oder den Block löschen.
+  - **Doppelklick** (Handy: lange drücken): Block an dieser Stelle teilen.
+  - **Kopieren…:** einen Tag auf Mo–Fr, Sa–So, alle oder einzelne Tage übertragen.
+  - **Schieberegler:** oben rechts umschaltbar, für alle, die lieber Regler bedienen.
+  - **Übertragen:** schickt nur die wirklich geänderten Tage.
+- **Dashboard-Karte:** Karte hinzufügen → „MAX! Wochenprogramm“, oder in YAML:
+
+  ```yaml
+  type: custom:maxcube-week-card
+  room: Wohnzimmer      # Raumname oder Raum-ID
+  mode: drag            # oder: slider
+  ```
+
+Pro Tag sind höchstens **13 Blöcke** möglich, mehr Schaltpunkte speichern die Thermostate nicht. Temperaturen 4,5–30,5 °C.
+
+### Schonende Übertragung
+
+Jeder geänderte Tag braucht zwei Funkbefehle für den ganzen Raum. Viele Befehle in kurzer Zeit gelten in Foren als Auslöser dafür, dass der Cube seine Einstellungen verliert („Cube-Alzheimer“). Deshalb gehen Programme über eine **Warteschlange**:
+
+- ein Tag nach dem anderen, mindestens 30 Sekunden Abstand,
+- nur solange die Funkauslastung unter 50 % liegt (Raumbedienung hat immer Reserve),
+- nicht, solange die MAX!-Software im Wartungsmodus verbunden ist oder der Raum gesperrt ist (offenes Fenster, Fensterkontakt ohne Daten),
+- verwirft der Cube einen Befehl, wird der Tag später erneut versucht (bis zu 5-mal),
+- die Warteschlange übersteht einen Neustart von Home Assistant.
+
+Ein einzelner Raum ist meist in wenigen Minuten übertragen, ein komplett neues Haus kann mehrere Stunden dauern. Im Editor zeigt jeder Tag „wartet“ oder „wird gesendet“; der Sensor **Wochenprogramm ausstehend** zeigt die offenen Tage mit Restzeit.
 
 ## Funkprobleme finden und beheben
 
