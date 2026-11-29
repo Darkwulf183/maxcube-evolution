@@ -150,6 +150,13 @@ class FakeCoordinator:
     def remember_program(self, room_id, day, points):
         self.remembered.append((room_id, day, points))
 
+    def _io_send(self, telegram, fallback=None, reply_cmd="S", timeout=5.0):
+        return fallback("1.2.3.4", 62910, telegram)
+
+    async def async_refresh_duty_if_stale(self, max_age=None):
+        self.refreshes = getattr(self, "refreshes", 0) + 1
+        return False
+
     def async_update_listeners(self):
         pass
 

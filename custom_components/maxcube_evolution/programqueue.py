@@ -39,6 +39,11 @@ MAX_ATTEMPTS = 5
 COST_PER_TELEGRAM = 3
 
 
+def _send_short(host, port, telegram):
+    """Fallback without an open connection (looked up at call time for tests)."""
+    return send_telegram(host, port, telegram)
+
+
 class ProgramQueue:
     def __init__(self, coordinator) -> None:
         self.coordinator = coordinator
@@ -165,6 +170,9 @@ class ProgramQueue:
         if self.last_sent is not None and time.monotonic() - self.last_sent < MIN_GAP_SECONDS:
             return False
         if co.duty_cycle is not None and co.duty_cycle >= PROGRAM_DUTY_LIMIT:
+            # Without own commands the value is not reported again: get a
+            # fresh one now and then (one reconnect), otherwise wait forever.
+            await co.async_refresh_duty_if_stale()
             return False
         item = self._next_item()
         if item is None:
@@ -178,9 +186,7 @@ class ProgramQueue:
         try:
             async with co._cube_io():
                 for telegram in telegrams:
-                    status = await self.hass.async_add_executor_job(
-                        send_telegram, co.host, co.entry.data["port"], telegram
-                    )
+                    status = await self.hass.async_add_executor_job(co._io_send, telegram, _send_short)
                     co._apply_command_status(status, f"Wochenprogramm {day_name}", serial)
                     if status is not None and status[1]:
                         raise HomeAssistantError(co.last_command.get("hinweis") or "Cube hat den Befehl verworfen")

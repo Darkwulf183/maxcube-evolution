@@ -1,19 +1,21 @@
 """MAX! Cube Evolution – UI-managed local polling integration."""
 from datetime import timedelta
 import asyncio
+import base64
 import time
 from contextlib import asynccontextmanager
 from .discovery import discover, reboot
 import logging
 from dataclasses import replace
 from .protocol import (
-    decode_status_line,
+    decode_c_line, decode_status_line, encode_boost, encode_config, encode_wakeup,
     RESET_ERROR, STATUS_NO_DATA, classify_status, encode_display,
     encode_set_time, encode_vacation, fetch_config, send_boost, send_config,
     send_telegram, send_wakeup,
 )
 from homeassistant.util import dt as dt_util
 from .cube import EvolutionCube
+from maxcube.device import MAX_DEVICE_MODE_AUTOMATIC
 from .weekprogram import decode_program, to_editor
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
@@ -24,7 +26,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from .const import (
     AUTO_REBOOT_DEFAULT_MINUTES, CLOCK_TOLERANCE_MINUTES, DEFAULT_INTERVAL, DOMAIN,
-    GREETING_REFRESH_SECONDS, ROOM_LOCK_NOTIFY_MINUTES, SILENT_THERMOSTAT_MINUTES,
+    DUTY_STALE_SECONDS, ROOM_LOCK_NOTIFY_MINUTES, SILENT_THERMOSTAT_MINUTES,
     SILENT_WINDOW_MINUTES,
     PLATFORMS, RADIO_DUTY_LIMIT,
 )
@@ -49,9 +51,11 @@ class CubeCoordinator(DataUpdateCoordinator):
         # reloads the entry (not e.g. a new host remembered after discovery).
         self.loaded_options = dict(entry.options)
         self._io_lock = asyncio.Lock()
-        # Time of the last full greeting (H/M/C/L) over a fresh connection.
-        self._greeting_at = 0.0
         self.duty_cycle = None
+        # When duty_cycle was reported (monotonic / local time), from an H: line
+        # or the S: answer to an own command.
+        self._duty_mono = None
+        self.duty_at = None
         self.free_memory_slots = None
         self.command_error = None
         # Details of the last own command and the Cube's answer to it.
@@ -162,11 +166,8 @@ class CubeCoordinator(DataUpdateCoordinator):
         self._ensure_no_relay()
         async with self._io_lock:
             self._ensure_no_relay()
-            # Commands use their own short connections (c:, s:, z:, v:, r:);
-            # the Cube accepts hardly a second one, so free the open one first.
-            # The next poll reconnects and reads the full greeting.
-            await self.hass.async_add_executor_job(self._release_connection)
-            self._greeting_at = time.monotonic()
+            # Commands go over the open connection (see _io_send), like in the
+            # core integration and the original MAX! software.
             yield
 
     def _ensure_no_relay(self):
@@ -236,6 +237,72 @@ class CubeCoordinator(DataUpdateCoordinator):
             self.last_success = time.monotonic()
             self.async_set_updated_data(data)
 
+    def _take_greeting_duty(self):
+        """Duty cycle and free slots from an H: line newer than the last S: answer."""
+        cube = self.cube
+        received = getattr(cube, "h_received", None)
+        if getattr(cube, "duty_cycle", None) is None:
+            return
+        if received is None:
+            if self._duty_mono is not None:
+                return  # test doubles / old data: keep the newer S: value
+            received = time.monotonic()
+        if self._duty_mono is None or received > self._duty_mono:
+            self.duty_cycle = cube.duty_cycle
+            self.free_memory_slots = cube.free_memory_slots
+            self._duty_mono = received
+            self.duty_at = dt_util.now()
+
+    def duty_age_seconds(self):
+        return None if self._duty_mono is None else time.monotonic() - self._duty_mono
+
+    async def async_refresh_duty_if_stale(self, max_age=DUTY_STALE_SECONDS):
+        """One reconnect for a fresh H: line, only when a waiting queue needs it.
+
+        Without own commands the duty cycle is not reported again, so a queue
+        waiting for it to drop would wait forever.
+        """
+        age = self.duty_age_seconds()
+        if self.relay_active or self.cube is None or (age is not None and age < max_age):
+            return False
+        async with self._cube_io():
+            await self.hass.async_add_executor_job(self._release_connection)
+        await self.async_request_refresh()
+        return True
+
+    def _io_send(self, telegram, fallback=None, reply_cmd="S", timeout=5.0):
+        """Send one request (executor); returns the S: status or None.
+
+        Uses the open connection. Only without one (or with an old
+        maxcube-api) a short connection of its own is used.
+        """
+        cube = self.cube
+        if cube is not None and getattr(cube, "command_supported", False):
+            reply = cube.command(telegram, reply_cmd, timeout)
+            if reply is None or reply_cmd != "S":
+                return None
+            return decode_status_line("S:" + reply)
+        sender = fallback or send_telegram
+        return sender(self.host, self.entry.data[CONF_PORT], telegram)
+
+    def _io_fetch_config(self, address):
+        """c: for one device (executor), over the open connection if possible."""
+        cube = self.cube
+        if cube is not None and getattr(cube, "command_supported", False):
+            line = cube.read_config(address)
+            if line is not None:
+                parsed = decode_c_line(line, address)
+                if parsed is not None:
+                    return parsed
+            raise RuntimeError("No complete thermostat configuration returned by Cube")
+        return fetch_config(self.host, self.entry.data[CONF_PORT], address)
+
+    def _io_send_config(self, config, family):
+        cube = self.cube
+        if cube is not None and getattr(cube, "command_supported", False):
+            return self._io_send(encode_config(config, family))
+        return send_config(self.host, self.entry.data[CONF_PORT], config, family)
+
     def _release_connection(self):
         """Close the open maxcube-api TCP connection, e.g. before own short-lived
         connections (c:/s:/z: telegrams) or a relayed session."""
@@ -255,18 +322,11 @@ class CubeCoordinator(DataUpdateCoordinator):
                 # and the original MAX! software.
                 self.cube = EvolutionCube(self.host, self.entry.data[CONF_PORT])
                 self.cube.use_persistent_connection = True
-                self._greeting_at = now
             else:
-                if now - self._greeting_at >= GREETING_REFRESH_SECONDS:
-                    # Over an open connection only L: answers come; reconnect
-                    # now and then for the H: line (duty cycle, clock, slots).
-                    self._release_connection()
-                    self._greeting_at = now
+                # Only l: over the open connection; no periodic reconnects
+                # (frequent reconnects are blamed for "Cube-Alzheimer").
                 self.cube.update()
-            # Duty cycle and free slots come with the H: line of the greeting.
-            if getattr(self.cube, "duty_cycle", None) is not None:
-                self.duty_cycle = self.cube.duty_cycle
-                self.free_memory_slots = self.cube.free_memory_slots
+            self._take_greeting_duty()
             return {device.serial: device for device in self.cube.devices if device.serial}
         except (TimeoutError, ConnectionRefusedError) as exc:
             self._drop_cube()
@@ -384,9 +444,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         telegram = encode_set_time(dt_util.now().replace(tzinfo=None))
         async with self._cube_io():
             try:
-                await self.hass.async_add_executor_job(
-                    send_telegram, self.host, self.entry.data[CONF_PORT], telegram
-                )
+                await self.hass.async_add_executor_job(self._io_send, telegram, None, "S", 2.0)
             except OSError as exc:
                 raise HomeAssistantError(f"Uhrzeit setzen fehlgeschlagen: {exc}") from exc
         await self.async_request_refresh()
@@ -399,12 +457,27 @@ class CubeCoordinator(DataUpdateCoordinator):
         device = (self.data or {}).get(serial)
         if device is None:
             raise HomeAssistantError(f"MAX! device {serial} is unknown")
-        try:
+        if not getattr(self.cube, "command_supported", False):
             result = self.cube.set_temperature_mode(device, temperature, mode)
-        finally:
-            self._release_connection()
-        if result is False:
-            raise HomeAssistantError("Cube did not confirm the command")
+            if result is False:
+                raise HomeAssistantError("Cube did not confirm the command")
+            return None
+        # Same telegram as maxcube-api's set_temperature_mode, but sent once:
+        # maxcube-api repeats a refused command for up to 30 seconds.
+        if mode is None:
+            mode = device.mode
+        if temperature is None:
+            temperature = 0 if mode == MAX_DEVICE_MODE_AUTOMATIC else device.target_temperature
+        address = self._rf_address(serial)
+        value = int(float(temperature) * 2) + (int(mode) << 6)
+        packet = (bytes.fromhex("000440000000") + address.to_bytes(3, "big")
+                  + bytes((int(device.room_id), value & 0xFF)))
+        status = self._io_send(b"s:" + base64.b64encode(packet) + b"\r\n")
+        if status is None or not status[1]:
+            device.mode = mode
+            if temperature and float(temperature) > 0:
+                device.target_temperature = int(float(temperature) * 2) / 2.0
+        return status
 
     def device_status(self, serial):
         """Status bits of the Cube's L: response for one device, or None."""
@@ -438,9 +511,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         """One explicit configuration read, requested by the device button."""
         address = self._rf_address(serial)
         async with self._cube_io():
-            config = await self.hass.async_add_executor_job(
-                fetch_config, self.host, self.entry.data[CONF_PORT], address
-            )
+            config = await self.hass.async_add_executor_job(self._io_fetch_config, address)
             self.parameter_cache[serial] = config
         self.async_update_listeners()
 
@@ -465,6 +536,8 @@ class CubeCoordinator(DataUpdateCoordinator):
         if status is None:
             return
         self.duty_cycle, error, self.free_memory_slots = status
+        self._duty_mono = time.monotonic()
+        self.duty_at = dt_util.now()
         # Keep a reported command error until a later S response confirms success.
         self.command_error = error
         if what is not None:
@@ -694,12 +767,12 @@ class CubeCoordinator(DataUpdateCoordinator):
             'boost_duration', 'window_open_duration') else float(value)
         async with self._cube_io():
             host, port = self.host, self.entry.data[CONF_PORT]
-            fresh = await self.hass.async_add_executor_job(fetch_config, host, port, address)
+            fresh = await self.hass.async_add_executor_job(self._io_fetch_config, address)
             updated = replace(fresh, **{key: converted})
-            status = await self.hass.async_add_executor_job(send_config, host, port, updated, family)
+            status = await self.hass.async_add_executor_job(self._io_send_config, updated, family)
             self._finish_command(status, f"Parameter schreiben ({key})", serial)
             try:
-                verified = await self.hass.async_add_executor_job(fetch_config, host, port, address)
+                verified = await self.hass.async_add_executor_job(self._io_fetch_config, address)
             except (OSError, ValueError, RuntimeError) as exc:
                 self.parameter_cache.pop(serial, None)
                 self.async_update_listeners()
@@ -729,7 +802,9 @@ class CubeCoordinator(DataUpdateCoordinator):
             temperature = getattr(dev, "comfort_temperature", None) or 21.0
         async with self._cube_io():
             status = await self.hass.async_add_executor_job(
-                send_boost, self.host, self.entry.data[CONF_PORT], int(address), int(room_id), float(temperature)
+                self._io_send,
+                encode_boost(int(address), int(room_id), float(temperature)),
+                lambda host, port, _t: send_boost(host, port, int(address), int(room_id), float(temperature)),
             )
             self._finish_command(status, "Boost", serial)
         await self.async_request_refresh()
@@ -750,13 +825,13 @@ class CubeCoordinator(DataUpdateCoordinator):
         host, port = self.host, self.entry.data[CONF_PORT]
         async with self._cube_io():
             try:
-                config = await self.hass.async_add_executor_job(fetch_config, host, port, address)
+                config = await self.hass.async_add_executor_job(self._io_fetch_config, address)
             except (OSError, ValueError, RuntimeError) as exc:
                 raise HomeAssistantError(f"Konfiguration konnte nicht vom Cube gelesen werden: {exc}") from exc
             families = ("temperature",) if config.is_wall else ("temperature", "valve")
             for family in families:
                 try:
-                    status = await self.hass.async_add_executor_job(send_config, host, port, config, family)
+                    status = await self.hass.async_add_executor_job(self._io_send_config, config, family)
                 except (OSError, ValueError) as exc:
                     raise HomeAssistantError(f"Senden fehlgeschlagen ({family}): {exc}") from exc
                 self._finish_command(status, f"Konfiguration senden ({family})", serial)
@@ -771,7 +846,8 @@ class CubeCoordinator(DataUpdateCoordinator):
         async with self._cube_io():
             try:
                 status = await self.hass.async_add_executor_job(
-                    send_wakeup, self.host, self.entry.data[CONF_PORT], address
+                    self._io_send, encode_wakeup(address),
+                    lambda host, port, _t: send_wakeup(host, port, address),
                 )
             except (OSError, ValueError) as exc:
                 raise HomeAssistantError(f"Aufwecken fehlgeschlagen: {exc}") from exc
@@ -783,9 +859,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         self._ensure_radio_budget()
         async with self._cube_io():
             try:
-                status = await self.hass.async_add_executor_job(
-                    send_telegram, self.host, self.entry.data[CONF_PORT], telegram
-                )
+                status = await self.hass.async_add_executor_job(self._io_send, telegram)
             except (OSError, ValueError) as exc:
                 raise HomeAssistantError(f"{what} fehlgeschlagen: {exc}") from exc
             self._finish_command(status, what, serial)
@@ -818,9 +892,7 @@ class CubeCoordinator(DataUpdateCoordinator):
         """Reset the Cube's error state (r:, no radio command)."""
         async with self._cube_io():
             try:
-                status = await self.hass.async_add_executor_job(
-                    send_telegram, self.host, self.entry.data[CONF_PORT], RESET_ERROR
-                )
+                status = await self.hass.async_add_executor_job(self._io_send, RESET_ERROR, None, "S", 3.0)
             except OSError as exc:
                 raise HomeAssistantError(f"Fehler zurücksetzen fehlgeschlagen: {exc}") from exc
         if status is not None:
@@ -873,7 +945,8 @@ class CubeCoordinator(DataUpdateCoordinator):
     async def async_set_target(self, serial, temperature=None, mode=None):
         self._ensure_room_free(serial, "Temperatur/Modus")
         async with self._cube_io():
-            await self.hass.async_add_executor_job(self._sync_set, serial, temperature, mode)
+            status = await self.hass.async_add_executor_job(self._sync_set, serial, temperature, mode)
+            self._finish_command(status, "Temperatur/Modus", serial)
         await self.async_request_refresh()
 
 async def _async_register_static(hass):

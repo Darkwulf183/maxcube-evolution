@@ -9,8 +9,10 @@ CLOCK_TOLERANCE_MINUTES = 10
 AUTO_REBOOT_DEFAULT_MINUTES = 30
 AUTO_REBOOT_MIN_MINUTES = 5
 AUTO_REBOOT_MAX_MINUTES = 240
-# The open connection only brings L: answers; reconnect this often for H:.
-GREETING_REFRESH_SECONDS = 600
+# The open connection only brings L: answers. The duty cycle comes with the
+# S: answer of every own command; only a queue waiting for it to drop may
+# reconnect once for a fresh H: line when the value is older than this.
+DUTY_STALE_SECONDS = 15 * 60
 # Devices without data for this long appear under "Störungen".
 SILENT_THERMOSTAT_MINUTES = 60
 SILENT_WINDOW_MINUTES = 24 * 60

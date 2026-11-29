@@ -61,6 +61,13 @@ class CubeDiagnostic(CubeHubEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        if self.key in ("duty_cycle", "free_memory_slots"):
+            at = getattr(self.coordinator, "duty_at", None)
+            return {
+                "stand": at.isoformat(timespec="seconds") if at else None,
+                "hinweis": "Der Cube meldet den Wert bei jedem eigenen Befehl. In ruhigen "
+                           "Zeiten bleibt der letzte Wert stehen (der echte Wert sinkt dann).",
+            }
         if self.key != "command_error":
             return None
         last = getattr(self.coordinator, "last_command", None) or {}

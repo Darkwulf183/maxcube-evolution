@@ -201,20 +201,16 @@ class Hass:
 entry = types.SimpleNamespace(data={"host": "1.2.3.4", "port": 62910}, options={}, entry_id="E1")
 co = integ.CubeCoordinator(Hass(), entry)
 
-# 1. The connection stays open between polls (like core and the MAX! software),
-#    is renewed for a fresh greeting now and then and freed for own commands.
+# 1. The connection stays open between polls (like core and the MAX! software):
+#    no periodic reconnects and no reconnect for own commands.
 co.data = co._sync_update()
 cube0 = FakeCube.instances[0]
 assert cube0.connected is True and cube0.use_persistent_connection is True
-co._sync_update()
-assert cube0.connected is True, "poll over the open connection"
 disconnects = []
 cube0.disconnect = lambda: disconnects.append(1)
-co._greeting_at -= integ.GREETING_REFRESH_SECONDS + 1
-co._sync_update()
-assert disconnects == [1], "reconnect for a fresh H: line after the refresh time"
-co._sync_update()
-assert disconnects == [1], "no reconnect before the refresh time"
+for _ in range(5):
+    co._sync_update()
+assert disconnects == [], "never a periodic reconnect"
 
 
 async def _command():
@@ -222,9 +218,32 @@ async def _command():
         pass
 
 asyncio.run(_command())
-assert disconnects == [1, 1], "open connection freed before an own command"
+assert disconnects == [], "own commands keep the open connection"
+assert len(FakeCube.instances) == 1
 del cube0.disconnect
-print("ok: persistent connection, greeting refresh, freed for commands")
+print("ok: persistent connection, no periodic reconnect, commands over it")
+
+# 1b. The duty cycle of an S: answer is not overwritten by an older H: value.
+cube0.duty_cycle, cube0.free_memory_slots = 12, 40
+cube0.h_received = integ.time.monotonic()
+co._sync_update()
+assert co.duty_cycle == 12 and co.duty_at is not None
+co._apply_command_status((38, False, 31), "Test")
+co._sync_update()
+assert co.duty_cycle == 38, "S: value is newer than the greeting"
+cube0.h_received = integ.time.monotonic() + 1
+co._sync_update()
+assert co.duty_cycle == 12, "a fresh greeting wins again"
+assert co.duty_age_seconds() < 5
+released = []
+co._release_connection = lambda: released.append(1)
+co.async_request_refresh = lambda: asyncio.sleep(0)
+assert asyncio.run(co.async_refresh_duty_if_stale()) is False and not released, "fresh value: no reconnect"
+co._duty_mono -= integ.DUTY_STALE_SECONDS + 1
+assert asyncio.run(co.async_refresh_duty_if_stale()) is True and released == [1], "stale: one reconnect"
+del co._release_connection, co.async_request_refresh
+cube0.duty_cycle = None
+print("ok: duty cycle from S: answers, refresh only when stale")
 
 # 2. Setting a target without a cube raises a clean HA error, not AttributeError.
 co.cube = None
@@ -242,11 +261,12 @@ info = ent.device_info
 assert info["via_device"] == ("maxcube_evolution", "E1"), info  # no registry id yet -> fallback
 print("ok: hvac_action/device_info with cube=None")
 
-# 4. A None return from set_temperature_mode is not treated as failure; connection released.
+# 4. A None return from set_temperature_mode (old maxcube-api without
+#    Commander) is not treated as failure; the connection stays open.
 co.cube = FakeCube("1.2.3.4", 62910)
 co._sync_set("KEQ0000001", 20.0, None)
-assert co.cube.connected is False
-print("ok: set_temperature_mode None accepted, connection released")
+assert co.cube.connected is True
+print("ok: set_temperature_mode None accepted, connection kept")
 
 
 # 5. Setup registers the Cube device before platforms, with matching identifier.

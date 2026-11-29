@@ -38,7 +38,7 @@ Das Funkprotokoll für Parameter und Boost stammt aus [MAX! Home Automation](htt
 - Home Assistant **2024.12** oder neuer
 - Ab **2026.3** wird das Integrations-Icon lokal angezeigt (Ordner `brand/`)
 - Ein MAX! Cube im selben Netzwerk, TCP-Port **62910** und UDP-Port **23272** (Suche) erreichbar
-- Der Cube erlaubt nur wenige gleichzeitige Verbindungen. Evolution hält die Verbindung dauerhaft offen (wie die Core-Integration und die MAX!-Software). MAX! Home Automation oder die Core-Integration `maxcube` sollten nicht gleichzeitig laufen; die MAX!-Software nur über den **Wartungsmodus**.
+- Der Cube erlaubt nur wenige gleichzeitige Verbindungen. Evolution hält **eine** Verbindung dauerhaft offen (wie die Core-Integration und die MAX!-Software) und schickt auch alle eigenen Befehle darüber. Es gibt kein regelmäßiges Neuverbinden: Häufige Neuverbindungen gelten im Forum als Auslöser für „Cube-Alzheimer“. Neu verbunden wird nur nach einem Fehler, nach dem Wartungsmodus, auf Knopfdruck oder einmal, wenn eine Warteschlange auf eine sinkende Funkauslastung wartet und der Wert älter als 15 Minuten ist. MAX! Home Automation oder die Core-Integration `maxcube` sollten nicht gleichzeitig laufen; die MAX!-Software nur über den **Wartungsmodus**.
 
 ## Installation
 
@@ -251,7 +251,7 @@ Die Core-Integration nutzt dann wieder die alten Entitäts-IDs; Automationen, Da
 
 ## Funkauslastung (Duty Cycle)
 
-Der Cube darf nur begrenzt funken. Erreicht die Funkauslastung **100 %**, sendet er etwa eine Stunde lang nichts mehr. Die Integration fragt den Cube nur über das Netzwerk ab und sendet Funkbefehle nur, wenn du etwas änderst oder eine Taste drückst. Funkauslastung, freie Speicherplätze und die Uhrzeit des Cubes kommen beim Verbindungsaufbau (Evolution verbindet sich dafür alle 10 Minuten neu) und nach jedem Befehl. Den Sensor **Funkauslastung** im Blick behalten, besonders beim Ändern vieler Parameter.
+Der Cube darf nur begrenzt funken. Erreicht die Funkauslastung **100 %**, sendet er etwa eine Stunde lang nichts mehr. Die Integration fragt den Cube nur über das Netzwerk ab und sendet Funkbefehle nur, wenn du etwas änderst oder eine Taste drückst. Funkauslastung und freie Speicherplätze meldet der Cube beim Verbindungsaufbau und in der Antwort auf jeden eigenen Befehl. In ruhigen Zeiten bleibt der zuletzt gemeldete Wert stehen; das Attribut **stand** zeigt, von wann er ist. Den Sensor **Funkauslastung** im Blick behalten, besonders beim Ändern vieler Parameter.
 
 ## Fehlerbehebung
 

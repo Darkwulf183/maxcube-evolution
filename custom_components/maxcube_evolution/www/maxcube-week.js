@@ -156,7 +156,7 @@
       const pendingDays = Object.keys(r.pending || {});
       const banners = [];
       if (r.locked) banners.push(`<div class="banner warn"><b>Raum gesperrt:</b> ${r.locked}<br>Geänderte Tage warten, bis der Raum frei ist.</div>`);
-      if (!r.program) banners.push(`<div class="banner warn">Das Programm dieses Raums ist noch nicht gelesen. Es wird beim nächsten Verbindungsaufbau zum Cube (spätestens nach 10 Minuten) geladen. Bis dahin wird ein Beispielprogramm angezeigt.</div>`);
+      if (!r.program) banners.push(`<div class="banner warn">Das Programm dieses Raums ist noch nicht gelesen. Es wird mit der nächsten Verbindung zum Cube geladen. Bis dahin wird ein Beispielprogramm angezeigt.</div>`);
       if (this.message) banners.push(this.message);
       const body = this.mode === "slider" ? this.renderSliders(pendingDays) : this.renderBars(pendingDays);
       const dirty = this.dirtyDays();
