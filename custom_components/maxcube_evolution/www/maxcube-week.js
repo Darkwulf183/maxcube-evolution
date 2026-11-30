@@ -118,6 +118,13 @@
     }
 
     setRoom(room, mode) {
+      // The panel refreshes its data every few seconds. While a dialog is
+      // open or a boundary is dragged, re-rendering would destroy it: keep
+      // the new data and apply it afterwards.
+      if (this.dragging || this.shadowRoot.querySelector(".pop")) {
+        this._deferred = [room, mode];
+        return;
+      }
       const sameRoom = this.room && room && this.room.id === room.id;
       const dirty = sameRoom && this.isDirty();
       this.room = room;
@@ -133,6 +140,15 @@
         this.days = source;
       }
       this.render();
+    }
+
+    popDone(pop) {
+      pop.remove();
+      if (this._deferred && !this.shadowRoot.querySelector(".pop")) {
+        const [room, mode] = this._deferred;
+        this._deferred = null;
+        this.setRoom(room, mode);
+      }
     }
 
     isDirty() {
@@ -274,6 +290,7 @@
       const i = +grip.dataset.i;
       const bar = grip.parentElement;
       this.dragMoved = false;
+      this.dragging = true;
       grip.setPointerCapture(e.pointerId);
       const tip = document.createElement("div");
       tip.className = "tip";
@@ -297,7 +314,14 @@
         grip.removeEventListener("pointercancel", up);
         this.days[day] = normalize(this.days[day]);
         setTimeout(() => (this.dragMoved = false), 0);
-        this.render();
+        this.dragging = false;
+        if (this._deferred) {
+          const [room, mode] = this._deferred;
+          this._deferred = null;
+          this.setRoom(room, mode);
+        } else {
+          this.render();
+        }
       };
       grip.addEventListener("pointermove", move);
       grip.addEventListener("pointerup", up);
@@ -372,13 +396,13 @@
       const show = () => ($("t").textContent = fmtT(temp));
       $("minus").onclick = () => { temp = Math.max(MIN_T, temp - 0.5); show(); };
       $("plus").onclick = () => { temp = Math.min(MAX_T, temp + 0.5); show(); };
-      $("cancel").onclick = () => pop.remove();
-      pop.onclick = (e) => { if (e.target === pop) pop.remove(); };
+      $("cancel").onclick = () => this.popDone(pop);
+      pop.onclick = (e) => { if (e.target === pop) this.popDone(pop); };
       $("del").onclick = () => {
         blocks.splice(i, 1);
         if (i > 0 && i === blocks.length) blocks[i - 1].until = DAY_END;
         this.days[day] = normalize(blocks);
-        pop.remove();
+        this.popDone(pop);
         this.render();
       };
       $("ok").onclick = () => {
@@ -386,7 +410,7 @@
         if (i > 0) this.setUntil(day, i - 1, parseHHMM($("from").value), true);
         if (i < blocks.length - 1) this.setUntil(day, i, parseHHMM($("to").value), true);
         this.days[day] = normalize(blocks);
-        pop.remove();
+        this.popDone(pop);
         this.render();
       };
     }
@@ -403,11 +427,11 @@
         const set = b.dataset.set.split(",");
         pop.querySelectorAll("input").forEach((c) => (c.checked = set.includes(c.value)));
       }));
-      pop.querySelector("#cancel").onclick = () => pop.remove();
-      pop.onclick = (e) => { if (e.target === pop) pop.remove(); };
+      pop.querySelector("#cancel").onclick = () => this.popDone(pop);
+      pop.onclick = (e) => { if (e.target === pop) this.popDone(pop); };
       pop.querySelector("#ok").onclick = () => {
         pop.querySelectorAll("input:checked").forEach((c) => (this.days[c.value] = clone(this.days[day])));
-        pop.remove();
+        this.popDone(pop);
         this.render();
       };
     }
@@ -538,6 +562,18 @@
       this.view = null;      // {id, data} backup shown in detail
       this.restore = null;   // {id, preview, selected:Set}
       this.message = "";
+      // Built once: the file chooser must survive the periodic re-render.
+      this.shadowRoot.innerHTML = `<style>${BACKUP_STYLE}</style><div id="c"></div><input type="file" id="file" accept=".json,application/json" hidden>`;
+      this.content = this.shadowRoot.getElementById("c");
+      const file = this.shadowRoot.getElementById("file");
+      file.onchange = async () => {
+        const f = file.files[0];
+        file.value = "";
+        if (!f) return;
+        let data;
+        try { data = JSON.parse(await f.text()); } catch (e) { this.message = `<span class="err">Keine gültige JSON-Datei.</span>`; this.render(); return; }
+        this.act(() => this.call("backup/import", { data }), "Sicherung hochgeladen.");
+      };
     }
 
     set hass(hass) { this._hass = hass; }
@@ -640,18 +676,17 @@
 
     render() {
       const st = this.state;
-      const root = this.shadowRoot;
-      if (!st) { root.innerHTML = `<style>${BACKUP_STYLE}</style><div class="hint">Lade …</div>${this.message ? `<div class="msg">${this.message}</div>` : ""}`; return; }
+      const root = this.content;
+      if (!st) { root.innerHTML = `<div class="hint">Lade …</div>${this.message ? `<div class="msg">${this.message}</div>` : ""}`; return; }
       const list = st.backups.map((b) => `<tr>
           <td>${fmtDate(b.created)}${b.confirmed && b.confirmed !== b.created ? `<div class="hint" style="margin:0">bestätigt ${fmtDate(b.confirmed)}</div>` : ""}</td>
           <td>${esc(b.reason)}</td><td>${b.devices} (${b.thermostats} Thermostate)</td>
           <td><button class="star" data-keep="${esc(b.id)}" title="${b.keep ? "Wird dauerhaft behalten" : "Automatisch, die ältesten werden gelöscht"}">${b.keep ? "★" : "☆"}</button></td>
           <td class="act"><button data-view="${esc(b.id)}">Ansehen</button><button data-dl="${esc(b.id)}">Herunterladen</button><button data-restore="${esc(b.id)}">Wiederherstellen …</button><button data-del="${esc(b.id)}">Löschen</button></td></tr>`).join("");
-      root.innerHTML = `<style>${BACKUP_STYLE}</style>
-        ${this.restoreBanner(st.restore)}
+      root.innerHTML = `${this.restoreBanner(st.restore)}
         ${st.suspicious ? `<div class="orange"><b>Achtung:</b> ${esc(st.suspicious)} Wurden Geräte absichtlich entfernt, „Jetzt sichern“ drücken.</div>` : ""}
         ${this.message ? `<div class="msg">${this.message}</div>` : ""}
-        <div class="bar2"><button class="primary" data-a="backup">Jetzt sichern</button><button data-a="upload">Sicherung hochladen …</button><input type="file" id="file" accept=".json,application/json" hidden></div>
+        <div class="bar2"><button class="primary" data-a="backup">Jetzt sichern</button><button data-a="upload">Sicherung hochladen …</button></div>
         <div class="hint">Gesichert werden pro Gerät alle Parameter und das Wochenprogramm sowie Räume und Namen, ohne Funkverkehr aus den Daten, die der Cube ohnehin schickt. Automatisch nach jeder Änderung, ein unveränderter Stand wird täglich bestätigt. Die letzten 30 automatischen Sicherungen bleiben erhalten, mit ★ markierte dauerhaft.</div>
         ${this.restoreBox()}
         ${this.viewBox()}
@@ -660,18 +695,10 @@
     }
 
     bind() {
-      const root = this.shadowRoot;
+      const root = this.content;
       const on = (sel, fn) => root.querySelectorAll(sel).forEach((el) => (el.onclick = () => fn(el)));
       on('[data-a="backup"]', () => this.act(() => this.call("backup/create"), "Sicherung erstellt."));
-      on('[data-a="upload"]', () => root.getElementById("file").click());
-      const file = root.getElementById("file");
-      if (file) file.onchange = async () => {
-        const f = file.files[0];
-        if (!f) return;
-        let data;
-        try { data = JSON.parse(await f.text()); } catch (e) { this.message = `<span class="err">Keine gültige JSON-Datei.</span>`; this.render(); return; }
-        this.act(() => this.call("backup/import", { data }), "Sicherung hochgeladen.");
-      };
+      on('[data-a="upload"]', () => this.shadowRoot.getElementById("file").click());
       on("[data-keep]", (el) => { const b = this.state.backups.find((x) => x.id === el.dataset.keep); this.act(() => this.call("backup/keep", { backup_id: b.id, keep: !b.keep })); });
       on("[data-del]", (el) => { if (confirm("Diese Sicherung löschen?")) this.act(() => this.call("backup/delete", { backup_id: el.dataset.del }), "Sicherung gelöscht."); });
       on("[data-view]", async (el) => {
