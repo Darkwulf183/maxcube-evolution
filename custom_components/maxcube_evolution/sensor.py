@@ -19,6 +19,7 @@ SHORT_LABELS = {
 
 async def async_setup_entry(hass,entry,async_add_entities):
     co=hass.data[DOMAIN][entry.entry_id]
+    _remove_old_clock_entity(hass, co)
     async_add_entities([CubeValve(co,serial) for serial,d in co.data.items() if d.is_thermostat()] + [
         CubeDiagnostic(co, "duty_cycle", "Funkauslastung", "%", "mdi:radio-tower"),
         CubeDiagnostic(co, "free_memory_slots", "Freie Speicherplätze", None, "mdi:memory"),
@@ -28,6 +29,18 @@ async def async_setup_entry(hass,entry,async_add_entities):
         CubeClock(co),
         ProgramQueueSensor(co),
     ] + [CubeRadioStatus(co, serial) for serial in co.data])
+
+def _remove_old_clock_entity(hass, co):
+    """0.9.3 replaced the "Cube-Uhrzeit" sensor (state changed every minute)."""
+    try:
+        from homeassistant.helpers import entity_registry as er
+        registry = er.async_get(hass)
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{_cube_base(co)}_cube_time")
+        if entity_id:
+            registry.async_remove(entity_id)
+    except Exception:  # noqa: BLE001 - cleanup must never block the setup
+        pass
+
 
 class CubeValve(CubeEntity,SensorEntity):
     _attr_name='Ventilöffnung'
@@ -224,28 +237,36 @@ class CubeDisturbances(CubeHubEntity, SensorEntity):
 
 
 class CubeClock(CubeHubEntity, SensorEntity):
-    """The Cube's own clock. After a power cut it can restart in the year 2011;
-    thermostats in automatic mode then follow a wrong time."""
+    """How far the Cube's own clock is off. After a power cut it can restart in
+    the year 2011; thermostats in automatic mode then follow a wrong time.
+
+    The Cube reports its clock only when a connection opens. The value is the
+    offset (normally 0), so it changes only when the clock really is wrong
+    (the clock itself, counted on, used to change the state every minute).
+    """
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_device_class = SensorDeviceClass.TIMESTAMP
-    _attr_name = "Cube-Uhrzeit"
-    _attr_icon = "mdi:clock-outline"
+    _attr_name = "Cube-Uhr Abweichung"
+    _attr_icon = "mdi:clock-alert-outline"
+    _attr_native_unit_of_measurement = "min"
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(self, coordinator):
         super().__init__(coordinator)
-        self._attr_unique_id = f"{_cube_base(coordinator)}_cube_time"
+        self._attr_unique_id = f"{_cube_base(coordinator)}_clock_offset"
 
     @property
     def native_value(self):
-        cube_time = self.coordinator.cube_time
-        if cube_time is None:
-            return None
-        return cube_time.replace(tzinfo=dt_util.get_default_time_zone())
+        return self.coordinator.clock_offset_minutes
 
     @property
     def extra_state_attributes(self):
-        return {"abweichung_minuten": self.coordinator.clock_offset_minutes}
+        cube_time = self.coordinator.cube_time
+        read_at = getattr(self.coordinator, "cube_time_read_at", None)
+        return {
+            "cube_uhrzeit": cube_time.replace(microsecond=0).isoformat() if cube_time else None,
+            "gelesen": read_at.isoformat(timespec="seconds") if read_at else None,
+        }
 
 
 class ProgramQueueSensor(CubeHubEntity, SensorEntity):

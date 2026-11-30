@@ -1,7 +1,9 @@
-### Neu: Räume mit Wandthermostat wie in der Original-Software
-- In einem Raum mit Wandthermostat gehen **Temperatur, Modus und Urlaub immer an das Wandthermostat**, egal welches Thermostat des Raums bedient wird. Das Wandthermostat führt den Raum und nimmt die Heizkörper mit; bisher holte es einzeln umgestellte Heizkörper nach etwa einer Minute wieder zurück.
-- Weiterhin nur **ein Funkbefehl**. Alle Thermostate des Raums zeigen den neuen Wert sofort.
-- Räume ohne Wandthermostat bleiben wie bisher (pro Gerät). Boost bleibt pro Gerät.
+### Geändert: Sensor „Cube-Uhr Abweichung“ statt „Cube-Uhrzeit“
+- Der Sensor zeigt jetzt die **Abweichung der Cube-Uhr in Minuten** (normalerweise 0). Bisher zeigte er die mitlaufende Uhrzeit, die sich jede Minute änderte und Logbuch und Verlauf füllte.
+- Die Cube-Uhrzeit und wann sie gelesen wurde stehen als Attribute dabei. Der alte Sensor wird automatisch entfernt.
 
-### Aus 0.9.1
-- Neuer Modus oder neue Temperatur erscheint sofort beim Klick und bleibt stehen, bis der Cube ihn bestätigt (höchstens 90 s). Verwirft der Cube den Befehl, springt die Anzeige zurück.
+### Behoben
+- Nach **„Uhrzeit setzen“** zeigen Sensor und „Störungen“ sofort die richtige Uhrzeit. Seit 0.9.0 (kein regelmäßiges Neuverbinden mehr) blieb die alte Abweichung bis zum nächsten Verbindungsaufbau stehen.
+
+### Aus 0.9.2
+- Räume mit Wandthermostat werden wie in der Original-Software als ganzer Raum über das Wandthermostat gesteuert.

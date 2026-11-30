@@ -191,8 +191,19 @@ print("ok: Störungen ->", dist.native_value)
 assert co.device_label(thermo) in dist.native_value and "Cube-Uhr" in dist.native_value
 clock = [e for e in sens if type(e).__name__ == "CubeClock"][0]
 # sample H: line has date 11-02-03 17:2a -> 2017-02-03 23:42, far from "now"
-assert clock.native_value.year == 2017 and clock.extra_state_attributes["abweichung_minuten"] < -60 * 24 * 365
-print("ok: Cube clock ->", clock.native_value, clock.extra_state_attributes)
+assert clock.native_value < -60 * 24 * 365 and clock.extra_state_attributes["cube_uhrzeit"].startswith("2017-02-03")
+assert clock._attr_native_unit_of_measurement == "min" and clock.extra_state_attributes["gelesen"]
+print("ok: Cube clock offset ->", clock.native_value, clock.extra_state_attributes)
+
+# "Uhrzeit setzen": the new time shows at once, without a reconnect.
+saved_send = co._io_send
+co._io_send = lambda telegram, fallback=None, reply_cmd="S", timeout=5.0: (telegram.startswith(b"v:") or None) and (3, False, 30)
+saved_refresh = co.async_request_refresh
+co.async_request_refresh = lambda: asyncio.sleep(0)
+asyncio.run(co.async_set_time())
+assert clock.native_value == 0, clock.native_value
+co._io_send, co.async_request_refresh = saved_send, saved_refresh
+print("ok: Uhrzeit setzen -> offset", clock.native_value, "without reconnect")
 
 btns = added(button)
 names = sorted((type(b).__name__, co.device_label(getattr(b, "serial", "")) if hasattr(b, "serial") else "cube") for b in btns)

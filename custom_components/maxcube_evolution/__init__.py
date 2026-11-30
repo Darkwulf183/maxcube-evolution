@@ -491,13 +491,30 @@ class CubeCoordinator(DataUpdateCoordinator):
 
     async def async_set_time(self):
         """Set the Cube's clock to Home Assistant's local time (v:, Kazakov's Set_Time)."""
-        telegram = encode_set_time(dt_util.now().replace(tzinfo=None))
+        local_now = dt_util.now().replace(tzinfo=None, microsecond=0)
+        telegram = encode_set_time(local_now)
         async with self._cube_io():
             try:
-                await self.hass.async_add_executor_job(self._io_send, telegram, None, "S", 2.0)
+                status = await self.hass.async_add_executor_job(self._io_send, telegram, None, "S", 2.0)
             except OSError as exc:
                 raise HomeAssistantError(f"Uhrzeit setzen fehlgeschlagen: {exc}") from exc
+            if status is not None and status[1]:
+                self._finish_command(status, "Uhrzeit setzen")
+            # The Cube reports its clock only when a connection opens and we do
+            # not reconnect for that: take over the time just set.
+            if self.cube is not None:
+                self.cube.cube_time = local_now
+                self.cube.cube_time_received = time.monotonic()
+        self.async_update_listeners()
         await self.async_request_refresh()
+
+    @property
+    def cube_time_read_at(self):
+        """Local time when the Cube's clock was last read or set."""
+        received = getattr(self.cube, "cube_time_received", None)
+        if received is None:
+            return None
+        return dt_util.now() - timedelta(seconds=time.monotonic() - received)
 
     def _sync_set(self, serial, temperature, mode):
         if self.cube is None:

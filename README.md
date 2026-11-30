@@ -19,7 +19,7 @@ Home-Assistant-Integration für das **eQ-3 MAX! Cube LAN Gateway** mit Heizkörp
 - **Parameter der Heizkörperthermostate** einstellbar: Komfort-, Eco-, Min-/Max-Temperatur, Offset, Fenster-offen-Temperatur und -Dauer, Boost-Dauer (bis 60 min) und -Ventilöffnung, maximale Ventilöffnung, Ventil-Offset
 - **Parameter der Wandthermostate** einstellbar: Komfort-, Eco-, Min-/Max-Temperatur, Offset, Fenster-offen-Temperatur
 - **Anzeige am Wandthermostat** umschaltbar zwischen Ist- und Solltemperatur
-- **Cube-Diagnose**: Störungen als lesbarer Text, Geräte mit Funkproblem, Funkauslastung (Duty Cycle), freie Speicherplätze, Befehlsfehler, Cube-Uhrzeit, Firmware
+- **Cube-Diagnose**: Störungen als lesbarer Text, Geräte mit Funkproblem, Funkauslastung (Duty Cycle), freie Speicherplätze, Befehlsfehler, Abweichung der Cube-Uhr, Firmware
 - **Funk-Diagnose je Gerät** wie in MAX! Home Automation: Funkstatus mit Hinweis, Funkverbindung, Fehlerzustand, Bediensperre
 - **Uhrzeit des Cubes setzen**, z. B. nach einem Stromausfall
 - **Nicht synchrone Thermostate reparieren**: Konfiguration erneut senden, Gerät aufwecken
@@ -201,7 +201,7 @@ Ist ein Raum wegen eines stummen Fensterkontakts **länger als 3 Stunden** gespe
 |---|---|
 | **Störungen** | Alles, was Aufmerksamkeit braucht, als lesbarer Text: Geräte mit Funkproblem, schwache Batterien, falsche Cube-Uhrzeit, unbekannte Geräte, Befehlsfehler. Sonst `Keine`. |
 | **Geräte mit Funkproblem** | Anzahl der Geräte mit Verknüpfungsfehler, Fehlerzustand, veralteten Daten oder die sich zu lange nicht melden. Die Attribute listen die Geräte je Zustand, dazu Geräte ohne Daten, schwache Batterien und Geräte, die der Cube meldet, aber nicht kennt (verwaiste Geräte). |
-| **Cube-Uhrzeit** | Die Uhr des Cubes, mit der Abweichung in Minuten als Attribut |
+| **Cube-Uhr Abweichung** | Wie viele Minuten die Uhr des Cubes von Home Assistant abweicht (normalerweise 0). Attribute: die Cube-Uhrzeit und wann sie gelesen wurde. Der Cube meldet seine Uhr beim Verbindungsaufbau, also auch nach jedem Neustart des Cubes. |
 
 ### Was hilft
 
