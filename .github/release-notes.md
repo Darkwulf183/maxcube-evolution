@@ -1,6 +1,10 @@
-### Behoben: Block-Dialog im Wochenprogramm verschwand
-- Die Seite holt alle 15 Sekunden frische Daten vom Cube und hat dabei den Editor neu aufgebaut. Ein gerade geöffneter Block- oder Kopieren-Dialog (oder ein laufendes Ziehen) wurde dabei geschlossen. Jetzt warten die neuen Daten, bis der Dialog zu ist bzw. das Ziehen fertig ist.
-- Dasselbe bei „Sicherung hochladen …“: Die Dateiauswahl übersteht jetzt die regelmäßige Auffrischung.
+### Neu: mehrere Cubes auf der Seite „MAX! Cube“
+- Sind mehrere Cubes eingerichtet, erscheint oben eine **Auswahl der Cubes**. Wochenprogramm und Sicherung zeigen den gewählten Cube, die Auswahl bleibt gespeichert.
+- Ein Punkt am Cube zeigt wartende Wochenprogramme, ein roter Punkt eine laufende oder angehaltene Wiederherstellung.
+- Dashboard-Karte: neue optionale Angabe `cube:` (Teil von Name oder Seriennummer), falls zwei Cubes Räume mit gleichem Namen haben.
+- Mit nur einem Cube ändert sich nichts.
 
-### Aus 0.9.3
-- Sensor „Cube-Uhr Abweichung“ statt der minütlich wechselnden „Cube-Uhrzeit“; nach „Uhrzeit setzen“ sofort richtige Anzeige.
+Hinweis: Der Wartungsmodus kann immer nur für einen Cube gleichzeitig eingeschaltet sein.
+
+### Aus 0.9.4
+- Block-Dialog im Wochenprogramm bleibt bei der regelmäßigen Auffrischung offen.

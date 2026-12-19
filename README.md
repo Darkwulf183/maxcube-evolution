@@ -117,7 +117,10 @@ Die Thermostate speichern ihr Wochenprogramm selbst und heizen im Automatikmodus
   type: custom:maxcube-week-card
   room: Wohnzimmer      # Raumname oder Raum-ID
   mode: drag            # oder: slider
+  cube: KEQ1234567      # nur bei mehreren Cubes: Teil von Name oder Seriennummer
   ```
+
+- **Mehrere Cubes:** Sind mehrere Cubes eingerichtet, erscheint oben auf der Seite **MAX! Cube** eine Auswahl der Cubes. Wochenprogramm und Sicherung zeigen dann den gewählten Cube; die Auswahl bleibt gespeichert. Ein Punkt am Cube zeigt wartende Wochenprogramme, ein roter Punkt eine laufende oder angehaltene Wiederherstellung. Der **Wartungsmodus** kann immer nur für einen Cube gleichzeitig eingeschaltet sein (er belegt die festen Ports der MAX!-Software).
 
 Pro Tag sind höchstens **13 Blöcke** möglich, mehr Schaltpunkte speichern die Thermostate nicht. Temperaturen 4,5–30,5 °C.
 

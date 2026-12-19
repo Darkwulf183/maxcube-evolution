@@ -578,16 +578,31 @@
 
     set hass(hass) { this._hass = hass; }
 
+    /* Show the backups of another Cube (config entry). */
+    setEntry(entryId) {
+      if (!entryId || entryId === this.entryId) return;
+      this.entryId = entryId;
+      this.state = null;
+      this.view = null;
+      this.restore = null;
+      this.message = "";
+      this.render();
+      if (this.timer) this.refresh();
+    }
+
     activate(on) {
       clearInterval(this.timer);
+      this.timer = null;
       if (on) { this.refresh(); this.timer = setInterval(() => this.refresh(), 10000); }
     }
 
     disconnectedCallback() { clearInterval(this.timer); }
 
     async call(type, extra = {}) {
-      const res = await this._hass.callWS({ type: `${DOMAIN}/${type}`, ...(this.entryId ? { entry_id: this.entryId } : {}), ...extra });
-      if (res.state) { this.state = res.state; this.entryId = res.state.entry_id; }
+      const entryId = this.entryId;
+      const res = await this._hass.callWS({ type: `${DOMAIN}/${type}`, ...(entryId ? { entry_id: entryId } : {}), ...extra });
+      // An answer for a Cube that is no longer shown (switched meanwhile) is dropped.
+      if (res.state && (!entryId || entryId === this.entryId)) { this.state = res.state; this.entryId = res.state.entry_id; }
       return res.result;
     }
 
@@ -772,6 +787,7 @@
       this.attachShadow({ mode: "open" });
       this.cubes = [];
       this.cubeIndex = 0;
+      this.entryId = localStorageGet("maxcube-panel-cube");
       this.roomId = null;
       this.mode = localStorageGet("maxcube-week-mode") || "drag";
       this.status = "";
@@ -800,7 +816,13 @@
           .sections button { font: inherit; font-size: 15px; border: none; background: none; color: var(--secondary-text-color, #727272); padding: 8px 16px; cursor: pointer; border-bottom: 3px solid transparent; }
           .sections button.on { color: var(--primary-color, #03a9f4); border-bottom-color: var(--primary-color, #03a9f4); }
           .sections .alert { color: #c62828; }
+          .cubes { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+          .cubes button { font: inherit; font-size: 14px; border: 1px solid var(--divider-color, #ccc); background: var(--card-background-color, #fff); color: var(--primary-text-color, #212121); border-radius: 18px; padding: 6px 14px; cursor: pointer; }
+          .cubes button.on { background: var(--primary-color, #03a9f4); border-color: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
+          .cubes .alert { color: #c62828; }
+          .cubes button.on .alert { color: #fff; }
         </style><div class="wrap"><h1>MAX! Cube</h1>
+        <div class="cubes" id="cubes" hidden></div>
         <div class="sections"><button data-sec="week">Wochenprogramm</button><button data-sec="backup">Sicherung <span class="alert" id="alert"></span></button></div>
         <div class="card" id="week"><div class="modes">Bedienung: <button data-mode="drag">Ziehen</button> <button data-mode="slider">Schieberegler</button></div>
         <div class="tabs" id="tabs"></div><div class="status" id="status"></div><maxcube-week-editor id="ed"></maxcube-week-editor></div>
@@ -833,8 +855,37 @@
       }
     }
 
+    selectCube() {
+      // The chosen Cube is kept by its config entry (also across reloads).
+      let index = this.cubes.findIndex((c) => c.entry_id === this.entryId);
+      if (index < 0) index = 0;
+      this.cubeIndex = index;
+      const cube = this.cubes[index];
+      if (cube) this.entryId = cube.entry_id;
+      const box = this.shadowRoot.getElementById("cubes");
+      box.hidden = this.cubes.length < 2;
+      box.innerHTML = this.cubes.length < 2 ? "" : this.cubes.map((c, i) => {
+        const r = c.restore === "läuft" || c.restore === "pausiert" ? ' <span class="alert">●</span>' : "";
+        const q = c.queue && c.queue.days ? ' <span class="dot">●</span>' : "";
+        return `<button data-cube="${i}" class="${i === index ? "on" : ""}" title="${esc(c.title)}">${esc(c.title)}${q}${r}</button>`;
+      }).join("");
+      box.querySelectorAll("[data-cube]").forEach((b) => (b.onclick = () => {
+        const next = this.cubes[+b.dataset.cube];
+        if (!next || next.entry_id === this.entryId) return;
+        if (this.editor.isDirty() && !confirm("Ungespeicherte Änderungen verwerfen?")) return;
+        this.entryId = next.entry_id;
+        localStorageSet("maxcube-panel-cube", this.entryId);
+        this.roomId = null;
+        this.status = "";
+        this.editor.room = null;
+        this.update();
+      }));
+      if (cube) this.backupView.setEntry(cube.entry_id);
+      return cube;
+    }
+
     update() {
-      const cube = this.cubes[this.cubeIndex];
+      const cube = this.selectCube();
       const tabs = this.shadowRoot.getElementById("tabs");
       const restore = cube && cube.restore;
       this.shadowRoot.getElementById("alert").textContent = restore === "läuft" ? "● läuft" : restore === "pausiert" ? "● angehalten" : "";
@@ -863,7 +914,8 @@
           ? `<span class="ok">${res.queued.length} Tag(e) in die Warteschlange gestellt. Sie werden schonend übertragen.</span>`
           : `<span class="ok">Keine Änderung gegenüber dem Cube.</span>`;
         this.editor.room = null;
-        this.cubes[this.cubeIndex] = res.snapshot;
+        const index = this.cubes.findIndex((c) => c.entry_id === cube.entry_id);
+        if (index >= 0) this.cubes[index] = res.snapshot;
         this.update();
       } catch (err) {
         this.status = `<span class="err">Nicht übernommen: ${err.message || err}</span>`;
@@ -907,7 +959,10 @@
 
     findRoom() {
       const want = String(this.config.room || "").trim().toLowerCase();
-      for (const cube of this.cubes || []) {
+      // Optional "cube:": part of the Cube's name or serial (several Cubes).
+      const which = String(this.config.cube || "").trim().toLowerCase();
+      const cubes = (this.cubes || []).filter((c) => !which || c.entry_id === this.config.cube || String(c.title).toLowerCase().includes(which));
+      for (const cube of cubes) {
         const room = cube.rooms.find((r) => String(r.id) === want || r.name.toLowerCase() === want) || (!want && cube.rooms[0]);
         if (room) return { cube, room };
       }
@@ -928,7 +983,9 @@
       const title = this.shadowRoot.getElementById("title");
       if (!room) {
         title.textContent = "MAX! Wochenprogramm";
-        this.shadowRoot.getElementById("status").textContent = `Raum „${this.config.room}“ nicht gefunden.`;
+        this.shadowRoot.getElementById("status").textContent = this.config.cube
+          ? `Raum „${this.config.room}“ im Cube „${this.config.cube}“ nicht gefunden.`
+          : `Raum „${this.config.room}“ nicht gefunden.`;
         return;
       }
       title.textContent = `Wochenprogramm ${room.name}`;
